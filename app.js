@@ -18,7 +18,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // =========================================================================
-// 1. CONFIGURATION (Replace with your Firebase & Google Apps Script details)
+// 1. CONFIGURATION (Firebase & Google Apps Script)
 // =========================================================================
 const firebaseConfig = {
   apiKey: "AIzaSyCOTvIgKb2VoY-_VfEcviV5f0n_ZWI52T8",
@@ -29,7 +29,6 @@ const firebaseConfig = {
   appId: "1:824386168625:web:fe68a2ccb76752f6ebf210"
 };
 
-// Deploy Code.gs as Web App and paste URL here:
 const GOOGLE_DRIVE_WEBAPP_URL = "https://script.google.com/macros/s/AKfycby09IQvtJvtmSdOAh0q4EeziUQRtABs2v2GWJ8cmK1_G-g330Z-Zat3-c6sCGDbf02hPw/exec";
 
 const app = initializeApp(firebaseConfig);
@@ -162,6 +161,18 @@ function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
     normalOT,
     totalOT: Number((earlyOT + normalOT).toFixed(2))
   };
+}
+
+// Calculate 100% of punch duration as Full OT (no 10-hour shift deduction)
+function calculateFullDurationOT(inMins, outMins) {
+  if (inMins === null || outMins === null) return 0;
+  let adjOut = outMins;
+  if (adjOut < inMins) {
+    adjOut += 1440; // Overnight crossing midnight
+  }
+  const durationMins = adjOut - inMins;
+  if (durationMins < 20) return 0; // Less than 20 mins -> 0
+  return Math.floor((durationMins + 10) / 30) * 0.5;
 }
 
 // =========================================================================
@@ -363,7 +374,7 @@ function parseAttendanceRows(rows) {
 }
 
 // =========================================================================
-// 6. POP-UP MODAL (Shift Selection & Double-Shift Choice)
+// 6. POP-UP MODAL (Shift Selection & Double-Punch Logic)
 // =========================================================================
 const shiftModal = document.getElementById("shift-modal");
 const modalBody = document.getElementById("modal-body-content");
@@ -373,6 +384,34 @@ function buildShiftOptionsHTML(selectedShift) {
   return SHIFTS.map(s =>
     `<option value="${s.label}" ${s.label === selectedShift ? "selected" : ""}>${s.label} hrs</option>`
   ).join("");
+}
+
+function updateDoublePunchUI() {
+  const modeEl = document.getElementById("modal-double-mode");
+  if (!modeEl) return;
+
+  const mode = modeEl.value;
+  const p1ShiftWrap = document.getElementById("p1-shift-wrap");
+  const p2ShiftWrap = document.getElementById("p2-shift-wrap");
+  const p1Tag = document.getElementById("p1-role-tag");
+  const p2Tag = document.getElementById("p2-role-tag");
+
+  if (mode === "main1_ot2") {
+    p1ShiftWrap.classList.remove("hidden");
+    p2ShiftWrap.classList.add("hidden");
+    p1Tag.textContent = "Main Shift (10h + OT)";
+    p2Tag.textContent = "100% Full OT";
+  } else if (mode === "main2_ot1") {
+    p1ShiftWrap.classList.add("hidden");
+    p2ShiftWrap.classList.remove("hidden");
+    p1Tag.textContent = "100% Full OT";
+    p2Tag.textContent = "Main Shift (10h + OT)";
+  } else {
+    p1ShiftWrap.classList.remove("hidden");
+    p2ShiftWrap.classList.remove("hidden");
+    p1Tag.textContent = "Shift 1 (10h + OT)";
+    p2Tag.textContent = "Shift 2 (10h + OT)";
+  }
 }
 
 function showShiftModal() {
@@ -390,26 +429,34 @@ function showShiftModal() {
   if (rec.hasSecondPunch) {
     html += `
       <p style="margin-bottom:0.75rem;color:#b45309;font-weight:600;">
-        Two punches detected on the same day. Choose how to calculate:
+        එකම දවසේ වෙලාවල් 2ක් (Double Punch) හමුවිය. ගණනය කරන ආකාරය තෝරන්න:
       </p>
       <div class="form-group">
-        <label>Calculation Mode</label>
+        <label>ගණනය කරන ආකාරය (Calculation Mode)</label>
         <select id="modal-double-mode">
-          <option value="both">Calculate BOTH Shifts & Combine OT</option>
-          <option value="punch1">Use Punch 1 Only (${minsToTimeStr(rec.in1)} – ${minsToTimeStr(rec.out1)})</option>
-          <option value="punch2">Use Punch 2 Only (${minsToTimeStr(rec.in2)} – ${minsToTimeStr(rec.out2)})</option>
+          <option value="main2_ot1">එක Shift 1ක්: Punch 2 ප්‍රධාන Shift එක + Punch 1 සම්පූර්ණ OT</option>
+          <option value="main1_ot2">එක Shift 1ක්: Punch 1 ප්‍රධාන Shift එක + Punch 2 සම්පූර්ණ OT</option>
+          <option value="separate">වෙන වෙනම Shift 2ක් ලෙස ගෙන දෙකේම OT එකතු කරන්න</option>
         </select>
       </div>
+
       <div class="punch-option">
-        <strong>Punch 1:</strong> ${minsToTimeStr(rec.in1)} → ${minsToTimeStr(rec.out1)}
-        <div class="form-group" style="margin-top:0.5rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>Punch 1: ${minsToTimeStr(rec.in1)} → ${minsToTimeStr(rec.out1)}</strong>
+          <span id="p1-role-tag" class="badge"></span>
+        </div>
+        <div class="form-group" id="p1-shift-wrap" style="margin-top:0.5rem;">
           <label>Shift for Punch 1</label>
           <select id="modal-shift-1">${buildShiftOptionsHTML(rec.suggestedShift1)}</select>
         </div>
       </div>
+
       <div class="punch-option">
-        <strong>Punch 2:</strong> ${minsToTimeStr(rec.in2)} → ${minsToTimeStr(rec.out2)}
-        <div class="form-group" style="margin-top:0.5rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>Punch 2: ${minsToTimeStr(rec.in2)} → ${minsToTimeStr(rec.out2)}</strong>
+          <span id="p2-role-tag" class="badge"></span>
+        </div>
+        <div class="form-group" id="p2-shift-wrap" style="margin-top:0.5rem;">
           <label>Shift for Punch 2</label>
           <select id="modal-shift-2">${buildShiftOptionsHTML(rec.suggestedShift2)}</select>
         </div>
@@ -418,7 +465,7 @@ function showShiftModal() {
   } else {
     html += `
       <p style="margin-bottom:0.75rem;">
-        Arrived at <strong>${minsToTimeStr(rec.in1)}</strong> (beyond 10-min grace period).<br/>
+        Arrived at <strong>${minsToTimeStr(rec.in1)}</strong> (විනාඩි 10 සහන කාලය ඉක්මවා ඇත).<br/>
         Out Time: <strong>${minsToTimeStr(rec.out1)}</strong>
       </p>
       <div class="form-group">
@@ -429,6 +476,12 @@ function showShiftModal() {
   }
 
   modalBody.innerHTML = html;
+
+  if (rec.hasSecondPunch) {
+    document.getElementById("modal-double-mode").addEventListener("change", updateDoublePunchUI);
+    updateDoublePunchUI();
+  }
+
   shiftModal.classList.remove("hidden");
 }
 
@@ -440,30 +493,36 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
     const mode = document.getElementById("modal-double-mode").value;
     const shift2 = document.getElementById("modal-shift-2").value;
 
-    if (mode === "punch1") {
-      rec.shift = shift1;
-      const ot = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
-      Object.assign(rec, ot);
-      rec.inDisplay = minsToTimeStr(rec.in1);
-      rec.outDisplay = minsToTimeStr(rec.out1);
-      rec.notes = "Punch 1 selected";
-    } else if (mode === "punch2") {
-      rec.shift = shift2;
-      const ot = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
-      Object.assign(rec, ot);
-      rec.inDisplay = minsToTimeStr(rec.in2);
-      rec.outDisplay = minsToTimeStr(rec.out2);
-      rec.notes = "Punch 2 selected";
+    rec.inDisplay = `${minsToTimeStr(rec.in1)} / ${minsToTimeStr(rec.in2)}`;
+    rec.outDisplay = `${minsToTimeStr(rec.out1)} / ${minsToTimeStr(rec.out2)}`;
+
+    if (mode === "main1_ot2") {
+      // Punch 1 = Main Shift, Punch 2 = 100% Full OT
+      const otMain = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
+      const otExtraFull = calculateFullDurationOT(rec.in2, rec.out2);
+      rec.shift = `${shift1} (+Full OT)`;
+      rec.earlyOT = otMain.earlyOT;
+      rec.normalOT = Number((otMain.normalOT + otExtraFull).toFixed(2));
+      rec.totalOT = Number((rec.earlyOT + rec.normalOT).toFixed(2));
+      rec.notes = `Main: P1 (${shift1}) | Full OT P2: ${otExtraFull}h`;
+    } else if (mode === "main2_ot1") {
+      // Punch 2 = Main Shift, Punch 1 = 100% Full OT
+      const otMain = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
+      const otExtraFull = calculateFullDurationOT(rec.in1, rec.out1);
+      rec.shift = `${shift2} (+Full OT)`;
+      rec.earlyOT = otMain.earlyOT;
+      rec.normalOT = Number((otMain.normalOT + otExtraFull).toFixed(2));
+      rec.totalOT = Number((rec.earlyOT + rec.normalOT).toFixed(2));
+      rec.notes = `Main: P2 (${shift2}) | Full OT P1: ${otExtraFull}h`;
     } else {
+      // Separate 2 Shifts
       const ot1 = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
       const ot2 = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
       rec.shift = `${shift1} + ${shift2}`;
       rec.earlyOT = Number((ot1.earlyOT + ot2.earlyOT).toFixed(2));
       rec.normalOT = Number((ot1.normalOT + ot2.normalOT).toFixed(2));
       rec.totalOT = Number((ot1.totalOT + ot2.totalOT).toFixed(2));
-      rec.inDisplay = `${minsToTimeStr(rec.in1)} / ${minsToTimeStr(rec.in2)}`;
-      rec.outDisplay = `${minsToTimeStr(rec.out1)} / ${minsToTimeStr(rec.out2)}`;
-      rec.notes = "Double Shift Combined";
+      rec.notes = `2 Shifts (${shift1} & ${shift2})`;
     }
   } else {
     rec.shift = shift1;

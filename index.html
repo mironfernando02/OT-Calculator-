@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OT Management System</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- SheetJS for reading .xlsx and .csv files -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+  <!-- ================= LOGIN SCREEN ================= -->
+  <div id="login-screen" class="login-wrapper">
+    <div class="login-card">
+      <div class="login-header">
+        <h1>OT Calculator</h1>
+        <p>Attendance & Overtime Management</p>
+      </div>
+      <form id="login-form">
+        <div class="form-group">
+          <label for="login-email">Email Address</label>
+          <input type="email" id="login-email" required placeholder="admin@example.com" />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" required placeholder="••••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" id="login-btn">Sign In</button>
+        <p id="login-error" class="error-text"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MAIN APPLICATION ================= -->
+  <div id="app-container" class="hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h2>OT Management System</h2>
+        <span class="badge">120-Day Firebase + 5-Year Drive Sync</span>
+      </div>
+      <div class="topbar-right">
+        <span id="user-email-display" class="user-email"></span>
+        <button id="sync-drive-btn" class="btn btn-secondary">☁️ Sync to Drive</button>
+        <button id="logout-btn" class="btn btn-danger">Logout</button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="upload-tab">📤 Daily Upload</button>
+      <button class="tab-btn" data-tab="monthly-tab">📊 Monthly Summary (24–23)</button>
+      <button class="tab-btn" data-tab="profiles-tab">👤 Employee Profiles</button>
+      <button class="tab-btn" data-tab="archive-tab">🗄️ 5-Year Drive Archive</button>
+    </nav>
+
+    <main class="main-content">
+
+      <!-- TAB 1: DAILY UPLOAD & CALCULATION -->
+      <section id="upload-tab" class="tab-content active">
+        <div class="card">
+          <h3>Upload Daily Attendance (.xlsx / .csv)</h3>
+          <div class="upload-bar">
+            <input type="file" id="file-input" accept=".xlsx,.xls,.csv" />
+            <button id="process-file-btn" class="btn btn-primary">Process File</button>
+            <button id="save-daily-btn" class="btn btn-success hidden">💾 Save to Firebase & Sync</button>
+            <button id="export-daily-btn" class="btn btn-secondary hidden">⬇️ Export Daily Excel</button>
+          </div>
+          <p id="upload-status" class="status-text"></p>
+        </div>
+
+        <div class="card hidden" id="daily-results-card">
+          <div class="card-header-flex">
+            <h3 id="daily-date-title">Daily OT Results</h3>
+            <span id="daily-summary-badge" class="badge"></span>
+          </div>
+          <div class="table-responsive">
+            <table id="daily-table">
+              <thead>
+                <tr>
+                  <th>Emp No</th>
+                  <th>Name</th>
+                  <th>In Time</th>
+                  <th>Out Time</th>
+                  <th>Shift</th>
+                  <th>Early OT (h)</th>
+                  <th>Normal OT (h)</th>
+                  <th>Total OT (h)</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="daily-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: MONTHLY SUMMARY (24th to 23rd) -->
+      <section id="monthly-tab" class="tab-content">
+        <div class="card">
+          <h3>Monthly OT Summary (Cycle: 24th to 23rd)</h3>
+          <div class="filter-bar">
+            <div class="form-group inline">
+              <label for="cycle-start">From:</label>
+              <input type="date" id="cycle-start" />
+            </div>
+            <div class="form-group inline">
+              <label for="cycle-end">To:</label>
+              <input type="date" id="cycle-end" />
+            </div>
+            <button id="load-monthly-btn" class="btn btn-primary">Load Summary</button>
+            <button id="export-monthly-btn" class="btn btn-secondary">⬇️ Export Excel</button>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Emp No</th>
+                  <th>Known Name</th>
+                  <th>Full Name</th>
+                  <th>Days Worked</th>
+                  <th>Early OT (h)</th>
+                  <th>Normal OT (h)</th>
+                  <th>Total OT (h)</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="monthly-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: EMPLOYEE PROFILES -->
+      <section id="profiles-tab" class="tab-content">
+        <div class="card">
+          <h3>Employee Profiles</h3>
+          <div class="filter-bar">
+            <input type="text" id="profile-search" placeholder="Search by Emp No or Name..." class="search-input" />
+            <div class="form-group inline">
+              <label for="profile-start">From:</label>
+              <input type="date" id="profile-start" />
+            </div>
+            <div class="form-group inline">
+              <label for="profile-end">To:</label>
+              <input type="date" id="profile-end" />
+            </div>
+          </div>
+          <div id="employee-cards-grid" class="profiles-grid"></div>
+        </div>
+
+        <!-- Detailed Profile View -->
+        <div class="card hidden" id="profile-detail-card">
+          <div class="card-header-flex">
+            <div>
+              <h3 id="pd-name">Employee Name</h3>
+              <p id="pd-meta" class="muted-text"></p>
+            </div>
+            <div>
+              <button id="pd-export-btn" class="btn btn-secondary">⬇️ Export Profile</button>
+              <button id="pd-print-btn" class="btn btn-secondary">🖨️ Print</button>
+              <button id="pd-close-btn" class="btn btn-danger">Close</button>
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span>Days Worked</span>
+              <strong id="pd-days">0</strong>
+            </div>
+            <div class="stat-box">
+              <span>Total Early OT</span>
+              <strong id="pd-early">0.0 h</strong>
+            </div>
+            <div class="stat-box">
+              <span>Total Normal OT</span>
+              <strong id="pd-normal">0.0 h</strong>
+            </div>
+            <div class="stat-box highlight">
+              <span>Grand Total OT</span>
+              <strong id="pd-total">0.0 h</strong>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Shift</th>
+                  <th>In Time</th>
+                  <th>Out Time</th>
+                  <th>Early OT</th>
+                  <th>Normal OT</th>
+                  <th>Total OT</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="pd-log-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: 5-YEAR GOOGLE DRIVE ARCHIVE -->
+      <section id="archive-tab" class="tab-content">
+        <div class="card">
+          <h3>Google Drive 5-Year JSON Archive & Cleanup</h3>
+          <p class="muted-text">
+            Active data for the last <strong>120 days</strong> is stored in Firebase Firestore.
+            All records are synced to Google Drive (JSON) for up to <strong>5 years</strong>, and records older than 120 days are automatically pruned from Firebase after backup.
+          </p>
+          <div class="filter-bar">
+            <button id="btn-backup-and-prune" class="btn btn-primary">☁️ Backup All to Drive & Prune >120 Days</button>
+            <button id="btn-load-drive-archive" class="btn btn-secondary">📥 Load 5-Year Archive from Drive</button>
+          </div>
+          <p id="archive-status" class="status-text"></p>
+          <div id="archive-summary-box" class="hidden"></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ================= POP-UP MODAL: SHIFT & DOUBLE-PUNCH RESOLVER ================= -->
+  <div id="shift-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>⚠️ Shift Verification Required</h3>
+        <span id="modal-progress" class="badge">1 of 1</span>
+      </div>
+      <div class="modal-body" id="modal-body-content">
+        <!-- Populated dynamically by JS -->
+      </div>
+      <div class="modal-footer">
+        <button id="modal-confirm-btn" class="btn btn-primary">Confirm & Next</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

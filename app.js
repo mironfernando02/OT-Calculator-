@@ -35,47 +35,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 // =========================================================================
-// 2. INITIAL 34 REGISTERED EMPLOYEE PROFILES (Auto-Seeded to Firebase)
-// =========================================================================
-const DEFAULT_EMPLOYEES = [
-  { empNo: "M00421", knownName: "Chinthaka", fullName: "P.G.A.C. Perera" },
-  { empNo: "M00599", knownName: "Amila", fullName: "W.S.A.M. Fernando" },
-  { empNo: "M04139", knownName: "Krishan (WKK)", fullName: "W.K.K. Fernando" },
-  { empNo: "M04181", knownName: "Ranjan (K)", fullName: "K.D.K. Ranjan" },
-  { empNo: "M04272", knownName: "Senarathne", fullName: "R.W.N.B. Senarathna" },
-  { empNo: "M00160", knownName: "Indika", fullName: "J.A.I. Rohan" },
-  { empNo: "M00240", knownName: "Sujith", fullName: "M.H.S. Hemantha" },
-  { empNo: "M00420", knownName: "Gayan", fullName: "W.G.M. Fernando" },
-  { empNo: "M00545", knownName: "Nishantha", fullName: "K.P.N.L. Karunanayaka" },
-  { empNo: "M00551", knownName: "Aravinda", fullName: "M.P.T. Aravinda" },
-  { empNo: "M00554", knownName: "Sameera", fullName: "M.P.S. Rohan" },
-  { empNo: "M00638", knownName: "Geeth", fullName: "S.A.M.G.P. Appuhamy" },
-  { empNo: "M00642", knownName: "Asitha", fullName: "N.K.A.D. Nawarathna" },
-  { empNo: "M00645", knownName: "Duminda", fullName: "R.M.D.S. Weerarathne" },
-  { empNo: "M00709", knownName: "Thilak", fullName: "A.C. Priyathilak" },
-  { empNo: "M02202", knownName: "Nalaka", fullName: "W.A.N.A. Chandrarathna" },
-  { empNo: "M02733", knownName: "Chandana", fullName: "W.P.C.A. Kumara" },
-  { empNo: "M02820", knownName: "Roshan", fullName: "B.A.I.R. Gunawardana" },
-  { empNo: "M03230", knownName: "Sagara", fullName: "A.S.S.K. Fernando" },
-  { empNo: "M03891", knownName: "Ariyarathne", fullName: "B. Ariyarathna" },
-  { empNo: "M03905", knownName: "Premarathna", fullName: "J.K. Premarathna" },
-  { empNo: "M04040", knownName: "Nandana", fullName: "S.A. Nandasena" },
-  { empNo: "M04048", knownName: "Dharmakeerthi", fullName: "W.A. Dharmakeerthi" },
-  { empNo: "M04074", knownName: "Thissera", fullName: "W.S.N. Thissera" },
-  { empNo: "M04115", knownName: "Ranasingha", fullName: "K.G.P.K. Ranasinghe" },
-  { empNo: "M04155", knownName: "Manjula", fullName: "W.S.M.T.K. Hemarathna" },
-  { empNo: "M04207", knownName: "Rangana", fullName: "T.A.D. Rangana" },
-  { empNo: "M04211", knownName: "Harischandra", fullName: "A.A.A. Harischandra" },
-  { empNo: "M04284", knownName: "Ranjan", fullName: "P.H.P.M.R. Wijesena" },
-  { empNo: "M04287", knownName: "Christoper", fullName: "W.R.A. Fernando" },
-  { empNo: "M04457", knownName: "Dilun", fullName: "M.A.D. Sadamal" },
-  { empNo: "M04471", knownName: "Priyankara", fullName: "G.A.D.P. Perera" },
-  { empNo: "M04484", knownName: "Samansiri", fullName: "I.M. Samansiri" },
-  { empNo: "M04572", knownName: "Yasiru", fullName: "Y.S. Croos" }
-];
-
-// =========================================================================
-// 3. SHIFT & OT CALCULATION CONSTANTS & LOGIC
+// 2. SHIFT, SORTING & OT CALCULATION CONSTANTS & LOGIC
 // =========================================================================
 const SHIFTS = [
   { label: "07:00", mins: 7 * 60 },
@@ -97,6 +57,14 @@ const EARLY_OT_CUTOFF = 5 * 60 + 30; // 05:30 hrs
 const SHIFT_0700 = 7 * 60;           // 07:00 hrs
 const WORKING_HOURS_MINS = 10 * 60;  // 10 hours
 const MIN_POST_OT_MINS = 50;         // 1 hr minus 10 mins
+
+// Numeric-aware ascending comparator for Emp No (e.g. M00160 -> M04572)
+function compareEmpNo(a, b) {
+  return String(a || "").localeCompare(String(b || ""), undefined, {
+    numeric: true,
+    sensitivity: "base"
+  });
+}
 
 function timeStrToMins(str) {
   if (str === null || str === undefined) return null;
@@ -203,7 +171,7 @@ function calculateFullDurationOT(inMins, outMins) {
 }
 
 // =========================================================================
-// 4. STATE MANAGEMENT & EMPLOYEE DIRECTORY
+// 3. STATE MANAGEMENT & EMPLOYEE DIRECTORY (Loaded from Firebase)
 // =========================================================================
 let employeesMap = new Map(); // empNo -> { empNo, knownName, fullName, division }
 let currentDailyDate = "";
@@ -216,7 +184,7 @@ let modalIndex = 0;
 let cachedAllRecords = [];
 let empModalMode = "import"; // "import" | "manual" | "edit"
 
-// Inject "+ Add Employee" button and Employee Profile Modal dynamically
+// Inject "+ Add Employee" button, "Edit Profile" button, and Employee Modal dynamically
 function injectEmployeeUI() {
   if (!document.getElementById("add-emp-btn")) {
     const profilesFilterBar = document.querySelector("#profiles-tab .filter-bar");
@@ -286,7 +254,7 @@ function injectEmployeeUI() {
   }
 }
 
-async function loadAndSeedEmployees() {
+async function loadEmployeesFromFirebase() {
   const snap = await getDocs(collection(db, "employees"));
   employeesMap.clear();
   snap.forEach(d => {
@@ -299,26 +267,6 @@ async function loadAndSeedEmployees() {
       division: data.division || "GENERAL SERVICE"
     });
   });
-
-  // Auto-seed any of the 34 default employees not yet in Firestore
-  const seedPromises = [];
-  for (const emp of DEFAULT_EMPLOYEES) {
-    const key = emp.empNo.toUpperCase();
-    if (!employeesMap.has(key)) {
-      const profile = {
-        empNo: key,
-        knownName: emp.knownName,
-        fullName: emp.fullName,
-        division: "GENERAL SERVICE",
-        createdAt: new Date().toISOString()
-      };
-      employeesMap.set(key, profile);
-      seedPromises.push(setDoc(doc(db, "employees", key), profile));
-    }
-  }
-  if (seedPromises.length > 0) {
-    await Promise.all(seedPromises);
-  }
 }
 
 async function saveEmployeeProfileToFirebase(empNo, knownName, fullName, division = "GENERAL SERVICE") {
@@ -450,7 +398,7 @@ async function handleEmpModalSave() {
 }
 
 // =========================================================================
-// 5. AUTHENTICATION & NAVIGATION
+// 4. AUTHENTICATION & NAVIGATION
 // =========================================================================
 const loginScreen = document.getElementById("login-screen");
 const appContainer = document.getElementById("app-container");
@@ -464,7 +412,7 @@ onAuthStateChanged(auth, async (user) => {
     document.getElementById("user-email-display").textContent = user.email;
     injectEmployeeUI();
     initDefaultDates();
-    await loadAndSeedEmployees();
+    await loadEmployeesFromFirebase();
     await loadRecordsFromFirebase();
     renderMonthlySummary();
     renderEmployeeCards();
@@ -515,7 +463,7 @@ function initDefaultDates() {
 }
 
 // =========================================================================
-// 6. FILE PARSING (Attendance Report.xlsx / .csv)
+// 5. FILE PARSING (Attendance Report.xlsx / .csv)
 // =========================================================================
 document.getElementById("process-file-btn").addEventListener("click", () => {
   const fileInput = document.getElementById("file-input");
@@ -679,7 +627,7 @@ function continueProcessingParsedRows() {
 }
 
 // =========================================================================
-// 7. POP-UP MODAL (Shift Selection & Double-Punch Logic)
+// 6. POP-UP MODAL (Shift Selection & Double-Punch Logic)
 // =========================================================================
 const shiftModal = document.getElementById("shift-modal");
 const modalBody = document.getElementById("modal-body-content");
@@ -843,6 +791,9 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
 });
 
 function finalizeDailyPreview() {
+  // Sort daily records ascending by Emp No
+  currentDailyRecords.sort((a, b) => compareEmpNo(a.empNo, b.empNo));
+
   const tbody = document.getElementById("daily-table-body");
   tbody.innerHTML = "";
   let sumOT = 0;
@@ -875,7 +826,7 @@ function finalizeDailyPreview() {
 }
 
 // =========================================================================
-// 8. FIREBASE FIRESTORE (120 DAYS) & GOOGLE DRIVE JSON SYNC (5 YEARS)
+// 7. FIREBASE FIRESTORE (120 DAYS) & GOOGLE DRIVE JSON SYNC (5 YEARS)
 // =========================================================================
 document.getElementById("save-daily-btn").addEventListener("click", async () => {
   const statusEl = document.getElementById("upload-status");
@@ -883,20 +834,22 @@ document.getElementById("save-daily-btn").addEventListener("click", async () => 
 
   statusEl.textContent = "Saving to Firebase Firestore...";
   try {
-    const cleanRecords = currentDailyRecords.map(r => ({
-      date: r.date,
-      empNo: r.empNo,
-      fullName: r.fullName,
-      knownName: r.knownName,
-      division: r.division,
-      inDisplay: r.inDisplay,
-      outDisplay: r.outDisplay,
-      shift: r.shift,
-      earlyOT: r.earlyOT,
-      normalOT: r.normalOT,
-      totalOT: r.totalOT,
-      notes: r.notes
-    }));
+    const cleanRecords = [...currentDailyRecords]
+      .sort((a, b) => compareEmpNo(a.empNo, b.empNo))
+      .map(r => ({
+        date: r.date,
+        empNo: r.empNo,
+        fullName: r.fullName,
+        knownName: r.knownName,
+        division: r.division,
+        inDisplay: r.inDisplay,
+        outDisplay: r.outDisplay,
+        shift: r.shift,
+        earlyOT: r.earlyOT,
+        normalOT: r.normalOT,
+        totalOT: r.totalOT,
+        notes: r.notes
+      }));
 
     await setDoc(doc(db, "daily_ot", currentDailyDate), {
       date: currentDailyDate,
@@ -1004,7 +957,7 @@ document.getElementById("btn-load-drive-archive").addEventListener("click", asyn
 });
 
 // =========================================================================
-// 9. MONTHLY SUMMARY (24th to 23rd) & EMPLOYEE PROFILES (Matched by EMP.NO)
+// 8. MONTHLY SUMMARY (24th to 23rd) & EMPLOYEE PROFILES (Matched by EMP.NO)
 // =========================================================================
 function getFilteredRecords(startISO, endISO) {
   return cachedAllRecords.filter(r => r.date >= startISO && r.date <= endISO);
@@ -1054,7 +1007,7 @@ function groupByEmployee(records, includeAllRegistered = false) {
     emp.logs.push(r);
   });
 
-  return Array.from(map.values()).sort((a, b) => a.empNo.localeCompare(b.empNo));
+  return Array.from(map.values()).sort((a, b) => compareEmpNo(a.empNo, b.empNo));
 }
 
 function renderMonthlySummary() {
@@ -1102,7 +1055,7 @@ function renderEmployeeCards() {
   const end = document.getElementById("profile-end").value;
   const search = document.getElementById("profile-search").value.trim().toLowerCase();
 
-  // Always show all registered employee profiles (even if 0 OT in selected period)
+  // Show all registered employee profiles (sorted ascending by Emp No)
   const grouped = groupByEmployee(getFilteredRecords(start, end), true).filter(emp =>
     emp.empNo.toLowerCase().includes(search) ||
     emp.knownName.toLowerCase().includes(search) ||
@@ -1178,7 +1131,7 @@ document.getElementById("pd-close-btn").addEventListener("click", () => {
 document.getElementById("pd-print-btn").addEventListener("click", () => window.print());
 
 // =========================================================================
-// 10. EXCEL EXPORTS (Daily, Monthly, Individual Profile)
+// 9. EXCEL EXPORTS (Daily, Monthly, Individual Profile) — Sorted by Emp No
 // =========================================================================
 function exportToExcel(rows, filename) {
   const ws = XLSX.utils.json_to_sheet(rows);
@@ -1188,10 +1141,19 @@ function exportToExcel(rows, filename) {
 }
 
 document.getElementById("export-daily-btn").addEventListener("click", () => {
-  const data = currentDailyRecords.map(r => ({
-    Date: r.date, "Emp No": r.empNo, "Known Name": r.knownName, "Full Name": r.fullName,
-    In: r.inDisplay, Out: r.outDisplay, Shift: r.shift,
-    "Early OT (h)": r.earlyOT, "Normal OT (h)": r.normalOT, "Total OT (h)": r.totalOT, Notes: r.notes
+  const sortedDaily = [...currentDailyRecords].sort((a, b) => compareEmpNo(a.empNo, b.empNo));
+  const data = sortedDaily.map(r => ({
+    Date: r.date,
+    "Emp No": r.empNo,
+    "Known Name": r.knownName,
+    "Full Name": r.fullName,
+    In: r.inDisplay,
+    Out: r.outDisplay,
+    Shift: r.shift,
+    "Early OT (h)": r.earlyOT,
+    "Normal OT (h)": r.normalOT,
+    "Total OT (h)": r.totalOT,
+    Notes: r.notes
   }));
   exportToExcel(data, `Daily_OT_${currentDailyDate}.xlsx`);
 });
@@ -1199,19 +1161,34 @@ document.getElementById("export-daily-btn").addEventListener("click", () => {
 document.getElementById("export-monthly-btn").addEventListener("click", () => {
   const start = document.getElementById("cycle-start").value;
   const end = document.getElementById("cycle-end").value;
-  const grouped = groupByEmployee(getFilteredRecords(start, end), false);
+  const grouped = groupByEmployee(getFilteredRecords(start, end), false)
+    .sort((a, b) => compareEmpNo(a.empNo, b.empNo));
   const data = grouped.map(e => ({
-    "Emp No": e.empNo, "Known Name": e.knownName, "Full Name": e.fullName,
-    "Days Worked": e.days, "Early OT (h)": e.earlyOT, "Normal OT (h)": e.normalOT, "Total OT (h)": e.totalOT
+    "Emp No": e.empNo,
+    "Known Name": e.knownName,
+    "Full Name": e.fullName,
+    "Days Worked": e.days,
+    "Early OT (h)": e.earlyOT,
+    "Normal OT (h)": e.normalOT,
+    "Total OT (h)": e.totalOT
   }));
   exportToExcel(data, `Monthly_OT_${start}_to_${end}.xlsx`);
 });
 
 document.getElementById("pd-export-btn").addEventListener("click", () => {
   if (!activeProfileEmp) return;
-  const data = activeProfileEmp.logs.map(r => ({
-    Date: r.date, Shift: r.shift, In: r.inDisplay, Out: r.outDisplay,
-    "Early OT (h)": r.earlyOT, "Normal OT (h)": r.normalOT, "Total OT (h)": r.totalOT, Notes: r.notes
+  const sortedLogs = [...activeProfileEmp.logs].sort((a, b) => a.date.localeCompare(b.date));
+  const data = sortedLogs.map(r => ({
+    Date: r.date,
+    "Emp No": activeProfileEmp.empNo,
+    "Known Name": activeProfileEmp.knownName,
+    Shift: r.shift,
+    In: r.inDisplay,
+    Out: r.outDisplay,
+    "Early OT (h)": r.earlyOT,
+    "Normal OT (h)": r.normalOT,
+    "Total OT (h)": r.totalOT,
+    Notes: r.notes
   }));
   exportToExcel(data, `Profile_OT_${activeProfileEmp.empNo}_${activeProfileEmp.knownName}.xlsx`);
 });

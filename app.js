@@ -53,6 +53,7 @@ const SHIFTS = [
 ];
 
 const GRACE_MINS = 10;
+const EVENING_SL_GRACE_MINS = 10;    // 10-min grace before 10 hrs for Short Leave Evening
 const EARLY_OT_CUTOFF = 5 * 60 + 30; // 05:30 hrs
 const SHIFT_0700 = 7 * 60;           // 07:00 hrs
 const WORKING_HOURS_MINS = 10 * 60;  // 10 hours
@@ -125,9 +126,13 @@ function detectShiftAuto(inMins) {
   return { auto: false, suggested: nextShift.label };
 }
 
+function joinNotes(...parts) {
+  return parts.map(p => String(p || "").trim()).filter(Boolean).join(" | ");
+}
+
 function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
   if (inMins === null || outMins === null) {
-    return { earlyOT: 0, normalOT: 0, totalOT: 0 };
+    return { earlyOT: 0, normalOT: 0, totalOT: 0, isShortLeaveEvening: false };
   }
 
   const shiftObj = SHIFTS.find(s => s.label === shiftLabel);
@@ -147,6 +152,9 @@ function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
   const normalEnd = shiftStart + WORKING_HOURS_MINS;
   const extraMins = adjOut - normalEnd;
 
+  // Short Leave Evening if left more than 10 mins before completing 10 hrs
+  const isShortLeaveEvening = extraMins < -EVENING_SL_GRACE_MINS;
+
   let normalOT = 0;
   if (extraMins >= MIN_POST_OT_MINS) {
     normalOT = Math.floor((extraMins + 10) / 30) * 0.5;
@@ -155,7 +163,8 @@ function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
   return {
     earlyOT,
     normalOT,
-    totalOT: Number((earlyOT + normalOT).toFixed(2))
+    totalOT: Number((earlyOT + normalOT).toFixed(2)),
+    isShortLeaveEvening
   };
 }
 
@@ -171,7 +180,7 @@ function calculateFullDurationOT(inMins, outMins) {
 }
 
 // =========================================================================
-// 3. STATE MANAGEMENT & EMPLOYEE DIRECTORY (Loaded from Firebase)
+// 3. STATE MANAGEMENT & MODALS (Employee & Short Leave Shift Edit)
 // =========================================================================
 let employeesMap = new Map(); // empNo -> { empNo, knownName, fullName, division }
 let currentDailyDate = "";
@@ -185,9 +194,10 @@ let pendingModalQueue = [];
 let modalIndex = 0;
 let cachedAllRecords = [];
 let empModalMode = "import"; // "import" | "manual" | "edit"
+let editShiftContext = null; // { source: 'upload'|'history', index: number, record: obj }
 
-// Inject "+ Add Employee" button, "Edit Profile" button, and Employee Modal dynamically
-function injectEmployeeUI() {
+function injectDynamicUI() {
+  // 1. "+ Add Employee" button
   if (!document.getElementById("add-emp-btn")) {
     const profilesFilterBar = document.querySelector("#profiles-tab .filter-bar");
     if (profilesFilterBar) {
@@ -200,6 +210,7 @@ function injectEmployeeUI() {
     }
   }
 
+  // 2. "Edit Profile" button
   if (!document.getElementById("pd-edit-btn")) {
     const pdExportBtn = document.getElementById("pd-export-btn");
     if (pdExportBtn && pdExportBtn.parentElement) {
@@ -215,6 +226,7 @@ function injectEmployeeUI() {
     }
   }
 
+  // 3. Employee Profile Modal
   if (!document.getElementById("emp-modal")) {
     const modalDiv = document.createElement("div");
     modalDiv.id = "emp-modal";
@@ -253,6 +265,153 @@ function injectEmployeeUI() {
       document.getElementById("emp-modal").classList.add("hidden");
     });
     document.getElementById("emp-modal-save-btn").addEventListener("click", handleEmpModalSave);
+  }
+
+  // 4. Morning Short Leave Shift Edit Modal
+  if (!document.getElementById("edit-shift-modal")) {
+    const esDiv = document.createElement("div");
+    esDiv.id = "edit-shift-modal";
+    esDiv.className = "modal hidden";
+    esDiv.innerHTML = `
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>✏️ Edit Shift (Morning Short Leave)</h3>
+          <span class="badge">Short Leave</span>
+        </div>
+        <div class="modal-body">
+          <div id="es-info-box" class="info-box"></div>
+          <p id="es-warning" class="error-text hidden" style="text-align:left;margin-bottom:0.75rem;"></p>
+          <div class="form-group" id="es-select-wrap">
+            <label for="es-shift-select">කලින් Shift එක තෝරන්න (ආපු වෙලාවට කලින් Shifts පමණයි):</label>
+            <select id="es-shift-select"></select>
+          </div>
+        </div>
+        <div class="modal-footer" style="gap:0.5rem;">
+          <button id="es-cancel-btn" class="btn btn-secondary">Cancel</button>
+          <button id="es-save-btn" class="btn btn-success">Update Shift & Recalculate OT</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(esDiv);
+
+    document.getElementById("es-cancel-btn").addEventListener("click", () => {
+      document.getElementById("edit-shift-modal").classList.add("hidden");
+    });
+    document.getElementById("es-save-btn").addEventListener("click", handleEditShiftSave);
+  }
+}
+
+function openEditShiftModal(source, index) {
+  const list = source === "upload" ? currentDailyRecords : currentHistoryRecords;
+  const rec = list[index];
+  if (!rec) return;
+
+  editShiftContext = { source, index, rec };
+
+  const infoBox = document.getElementById("es-info-box");
+  const warningEl = document.getElementById("es-warning");
+  const selectWrap = document.getElementById("es-select-wrap");
+  const selectEl = document.getElementById("es-shift-select");
+  const saveBtn = document.getElementById("es-save-btn");
+
+  infoBox.innerHTML = `
+    <strong>${rec.empNo} — ${rec.knownName}</strong><br/>
+    Date: <strong>${rec.date}</strong> | Current Shift: <strong>${rec.shift}</strong><br/>
+    In Time: <strong>${rec.inDisplay}</strong> | Out Time: <strong>${rec.outDisplay}</strong>
+  `;
+
+  // Disallow simple morning short leave edit if record is a combined double-punch
+  if (String(rec.inDisplay || "").includes("/")) {
+    warningEl.textContent = "Double Punch වාර්තාවක Shift එක මෙතැනින් වෙනස් කළ නොහැක.";
+    warningEl.classList.remove("hidden");
+    selectWrap.classList.add("hidden");
+    saveBtn.disabled = true;
+    document.getElementById("edit-shift-modal").classList.remove("hidden");
+    return;
+  }
+
+  const inMins = rec.in1 !== undefined && rec.in1 !== null ? rec.in1 : timeStrToMins(rec.inDisplay);
+
+  // Only shifts strictly EARLIER than arrival time (inMins)
+  const earlierShifts = inMins !== null ? SHIFTS.filter(s => s.mins < inMins) : [];
+
+  if (earlierShifts.length === 0) {
+    warningEl.textContent = `මෙම සේවකයා ආපු වෙලාවට (${rec.inDisplay}) කලින් Shift එකක් නොමැත.`;
+    warningEl.classList.remove("hidden");
+    selectWrap.classList.add("hidden");
+    saveBtn.disabled = true;
+  } else {
+    warningEl.classList.add("hidden");
+    selectWrap.classList.remove("hidden");
+    saveBtn.disabled = false;
+    selectEl.innerHTML = earlierShifts
+      .map(s => `<option value="${s.label}" ${s.label === rec.shift ? "selected" : ""}>${s.label} hrs</option>`)
+      .join("");
+  }
+
+  document.getElementById("edit-shift-modal").classList.remove("hidden");
+}
+
+async function handleEditShiftSave() {
+  if (!editShiftContext) return;
+  const { source, index, rec } = editShiftContext;
+  const newShift = document.getElementById("es-shift-select").value;
+  if (!newShift) return;
+
+  const inMins = rec.in1 !== undefined && rec.in1 !== null ? rec.in1 : timeStrToMins(rec.inDisplay);
+  const outMins = rec.out1 !== undefined && rec.out1 !== null ? rec.out1 : timeStrToMins(rec.outDisplay);
+
+  // Recalculate OT from the new earlier shift start
+  const ot = calculateSinglePunchOT(inMins, outMins, newShift);
+  rec.shift = newShift;
+  rec.earlyOT = 0; // Morning short leave cannot have early OT
+  rec.normalOT = ot.normalOT;
+  rec.totalOT = Number(ot.normalOT.toFixed(2));
+  rec.notes = joinNotes("Morning Short Leave", ot.isShortLeaveEvening ? "Short Leave Evening" : "");
+
+  document.getElementById("edit-shift-modal").classList.add("hidden");
+
+  if (source === "upload") {
+    finalizeDailyPreview();
+    document.getElementById("upload-status").textContent =
+      `✏️ Updated ${rec.empNo} (${rec.knownName}) to ${newShift} (Morning Short Leave). Don't forget to click 'Save to Firebase & Sync'.`;
+  } else {
+    // Source === 'history': Save updated day directly to Firebase & sync to Drive
+    const statusEl = document.getElementById("history-status");
+    statusEl.textContent = `Updating ${rec.empNo} in Firebase & Google Drive...`;
+    try {
+      const cleanRecords = [...currentHistoryRecords]
+        .sort((a, b) => compareEmpNo(a.empNo, b.empNo))
+        .map(r => ({
+          date: r.date,
+          empNo: r.empNo,
+          fullName: r.fullName,
+          knownName: r.knownName,
+          division: r.division || "",
+          inDisplay: r.inDisplay,
+          outDisplay: r.outDisplay,
+          shift: r.shift,
+          earlyOT: r.earlyOT,
+          normalOT: r.normalOT,
+          totalOT: r.totalOT,
+          notes: r.notes || ""
+        }));
+
+      await setDoc(doc(db, "daily_ot", currentHistoryDate), {
+        date: currentHistoryDate,
+        updatedAt: new Date().toISOString(),
+        records: cleanRecords
+      });
+
+      await syncToGoogleDrive([{ date: currentHistoryDate, records: cleanRecords }]);
+      await loadRecordsFromFirebase();
+      renderDailyHistory();
+      renderMonthlySummary();
+      renderEmployeeCards();
+      statusEl.textContent = `✅ Updated ${rec.empNo} (${rec.knownName}) to ${newShift} (Morning Short Leave) & synced!`;
+    } catch (err) {
+      statusEl.textContent = "Update failed: " + err.message;
+    }
   }
 }
 
@@ -413,7 +572,7 @@ onAuthStateChanged(auth, async (user) => {
     loginScreen.classList.add("hidden");
     appContainer.classList.remove("hidden");
     document.getElementById("user-email-display").textContent = user.email;
-    injectEmployeeUI();
+    injectDynamicUI();
     initDefaultDates();
     await loadEmployeesFromFirebase();
     await loadRecordsFromFirebase();
@@ -468,7 +627,6 @@ function initDefaultDates() {
   document.getElementById("history-date-picker").value = fmt(today);
 }
 
-// Set Daily History date picker to most recently saved date if available
 function initDefaultHistoryDate() {
   if (cachedAllRecords.length > 0) {
     const latestDate = cachedAllRecords.reduce((max, r) => (r.date > max ? r.date : max), "");
@@ -626,6 +784,7 @@ function continueProcessingParsedRows() {
       rec.earlyOT = ot.earlyOT;
       rec.normalOT = ot.normalOT;
       rec.totalOT = ot.totalOT;
+      rec.notes = ot.isShortLeaveEvening ? "Short Leave Evening" : "";
     }
 
     currentDailyRecords.push(rec);
@@ -769,7 +928,10 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
       rec.earlyOT = otMain.earlyOT;
       rec.normalOT = Number((otMain.normalOT + otExtraFull).toFixed(2));
       rec.totalOT = Number((rec.earlyOT + rec.normalOT).toFixed(2));
-      rec.notes = `Main: P1 (${shift1}) | Full OT P2: ${otExtraFull}h`;
+      rec.notes = joinNotes(
+        `Main: P1 (${shift1}) | Full OT P2: ${otExtraFull}h`,
+        otMain.isShortLeaveEvening ? "Short Leave Evening" : ""
+      );
     } else if (mode === "main2_ot1") {
       const otMain = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
       const otExtraFull = calculateFullDurationOT(rec.in1, rec.out1);
@@ -777,7 +939,10 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
       rec.earlyOT = otMain.earlyOT;
       rec.normalOT = Number((otMain.normalOT + otExtraFull).toFixed(2));
       rec.totalOT = Number((rec.earlyOT + rec.normalOT).toFixed(2));
-      rec.notes = `Main: P2 (${shift2}) | Full OT P1: ${otExtraFull}h`;
+      rec.notes = joinNotes(
+        `Main: P2 (${shift2}) | Full OT P1: ${otExtraFull}h`,
+        otMain.isShortLeaveEvening ? "Short Leave Evening" : ""
+      );
     } else {
       const ot1 = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
       const ot2 = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
@@ -785,13 +950,19 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
       rec.earlyOT = Number((ot1.earlyOT + ot2.earlyOT).toFixed(2));
       rec.normalOT = Number((ot1.normalOT + ot2.normalOT).toFixed(2));
       rec.totalOT = Number((ot1.totalOT + ot2.totalOT).toFixed(2));
-      rec.notes = `2 Shifts (${shift1} & ${shift2})`;
+      rec.notes = joinNotes(
+        `2 Shifts (${shift1} & ${shift2})`,
+        (ot1.isShortLeaveEvening || ot2.isShortLeaveEvening) ? "Short Leave Evening" : ""
+      );
     }
   } else {
     rec.shift = shift1;
     const ot = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
-    Object.assign(rec, ot);
-    rec.notes = "Manual Shift";
+    rec.earlyOT = ot.earlyOT;
+    rec.normalOT = ot.normalOT;
+    rec.totalOT = ot.totalOT;
+    // "Manual Shift" note removed as requested; only show Short Leave Evening if applicable
+    rec.notes = ot.isShortLeaveEvening ? "Short Leave Evening" : "";
   }
 
   modalIndex++;
@@ -811,21 +982,26 @@ function finalizeDailyPreview() {
   tbody.innerHTML = "";
   let sumOT = 0;
 
-  currentDailyRecords.forEach(r => {
+  currentDailyRecords.forEach((r, idx) => {
     sumOT += r.totalOT;
-    tbody.innerHTML += `
-      <tr>
-        <td><strong>${r.empNo}</strong></td>
-        <td>${r.knownName}</td>
-        <td>${r.inDisplay}</td>
-        <td>${r.outDisplay}</td>
-        <td>${r.shift}</td>
-        <td>${r.earlyOT.toFixed(1)}</td>
-        <td>${r.normalOT.toFixed(1)}</td>
-        <td><strong>${r.totalOT.toFixed(1)}</strong></td>
-        <td>${r.notes}</td>
-      </tr>
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${r.empNo}</strong></td>
+      <td>${r.knownName}</td>
+      <td>${r.inDisplay}</td>
+      <td>${r.outDisplay}</td>
+      <td>${r.shift}</td>
+      <td>${r.earlyOT.toFixed(1)}</td>
+      <td>${r.normalOT.toFixed(1)}</td>
+      <td><strong>${r.totalOT.toFixed(1)}</strong></td>
+      <td>${r.notes || ""}</td>
+      <td><button class="btn btn-secondary btn-edit-upload" data-idx="${idx}" style="padding:0.3rem 0.6rem;font-size:0.8rem;">✏️ Edit</button></td>
     `;
+    tbody.appendChild(tr);
+  });
+
+  document.querySelectorAll(".btn-edit-upload").forEach(btn => {
+    btn.addEventListener("click", () => openEditShiftModal("upload", Number(btn.dataset.idx)));
   });
 
   document.getElementById("daily-date-title").textContent = `Daily OT Results — ${currentDailyDate}`;
@@ -839,7 +1015,7 @@ function finalizeDailyPreview() {
 }
 
 // =========================================================================
-// 7. DAILY HISTORY TAB (View by Date, Export, Print, Delete)
+// 7. DAILY HISTORY TAB (View by Date, Edit Shift, Export, Print, Delete)
 // =========================================================================
 function renderDailyHistory() {
   const selectedDate = document.getElementById("history-date-picker").value;
@@ -858,7 +1034,6 @@ function renderDailyHistory() {
     return;
   }
 
-  // Pull records for selectedDate, update names from latest profiles, sort by Emp No ascending
   const dayRecords = cachedAllRecords
     .filter(r => r.date === selectedDate)
     .map(r => {
@@ -889,21 +1064,26 @@ function renderDailyHistory() {
   tbody.innerHTML = "";
   let sumOT = 0;
 
-  dayRecords.forEach(r => {
+  dayRecords.forEach((r, idx) => {
     sumOT += Number(r.totalOT || 0);
-    tbody.innerHTML += `
-      <tr>
-        <td><strong>${r.empNo}</strong></td>
-        <td>${r.knownName}</td>
-        <td>${r.inDisplay}</td>
-        <td>${r.outDisplay}</td>
-        <td>${r.shift}</td>
-        <td>${Number(r.earlyOT || 0).toFixed(1)}</td>
-        <td>${Number(r.normalOT || 0).toFixed(1)}</td>
-        <td><strong>${Number(r.totalOT || 0).toFixed(1)}</strong></td>
-        <td>${r.notes || ""}</td>
-      </tr>
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${r.empNo}</strong></td>
+      <td>${r.knownName}</td>
+      <td>${r.inDisplay}</td>
+      <td>${r.outDisplay}</td>
+      <td>${r.shift}</td>
+      <td>${Number(r.earlyOT || 0).toFixed(1)}</td>
+      <td>${Number(r.normalOT || 0).toFixed(1)}</td>
+      <td><strong>${Number(r.totalOT || 0).toFixed(1)}</strong></td>
+      <td>${r.notes || ""}</td>
+      <td><button class="btn btn-secondary btn-edit-history" data-idx="${idx}" style="padding:0.3rem 0.6rem;font-size:0.8rem;">✏️ Edit</button></td>
     `;
+    tbody.appendChild(tr);
+  });
+
+  document.querySelectorAll(".btn-edit-history").forEach(btn => {
+    btn.addEventListener("click", () => openEditShiftModal("history", Number(btn.dataset.idx)));
   });
 
   document.getElementById("history-date-title").textContent = `Daily OT Results — ${selectedDate}`;
@@ -964,7 +1144,7 @@ document.getElementById("save-daily-btn").addEventListener("click", async () => 
         earlyOT: r.earlyOT,
         normalOT: r.normalOT,
         totalOT: r.totalOT,
-        notes: r.notes
+        notes: r.notes || ""
       }));
 
     await setDoc(doc(db, "daily_ot", currentDailyDate), {
@@ -1128,7 +1308,6 @@ function groupByEmployee(records, includeAllRegistered = false) {
     emp.logs.push(r);
   });
 
-  // Always sorted ascending by Emp No
   return Array.from(map.values()).sort((a, b) => compareEmpNo(a.empNo, b.empNo));
 }
 
@@ -1274,7 +1453,7 @@ document.getElementById("export-daily-btn").addEventListener("click", () => {
     "Early OT (h)": r.earlyOT,
     "Normal OT (h)": r.normalOT,
     "Total OT (h)": r.totalOT,
-    Notes: r.notes
+    Notes: r.notes || ""
   }));
   exportToExcel(data, `Daily_OT_${currentDailyDate}.xlsx`);
 });
@@ -1293,7 +1472,7 @@ document.getElementById("export-history-btn").addEventListener("click", () => {
     "Early OT (h)": r.earlyOT,
     "Normal OT (h)": r.normalOT,
     "Total OT (h)": r.totalOT,
-    Notes: r.notes
+    Notes: r.notes || ""
   }));
   exportToExcel(data, `Daily_OT_${currentHistoryDate}.xlsx`);
 });
@@ -1328,7 +1507,7 @@ document.getElementById("pd-export-btn").addEventListener("click", () => {
     "Early OT (h)": r.earlyOT,
     "Normal OT (h)": r.normalOT,
     "Total OT (h)": r.totalOT,
-    Notes: r.notes
+    Notes: r.notes || ""
   }));
   exportToExcel(data, `Profile_OT_${activeProfileEmp.empNo}_${activeProfileEmp.knownName}.xlsx`);
 });

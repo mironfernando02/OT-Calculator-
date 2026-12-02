@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OT Management System</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- SheetJS for reading .xlsx and .csv files -->
+  <!-- SheetJS for reading & exporting .xlsx / .csv files -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -49,6 +49,7 @@
     <!-- Navigation Tabs -->
     <nav class="tabs">
       <button class="tab-btn active" data-tab="upload-tab">📤 Daily Upload</button>
+      <button class="tab-btn" data-tab="history-tab">📅 Daily History</button>
       <button class="tab-btn" data-tab="monthly-tab">📊 Monthly Summary (24–23)</button>
       <button class="tab-btn" data-tab="profiles-tab">👤 Employee Profiles</button>
       <button class="tab-btn" data-tab="archive-tab">🗄️ 5-Year Drive Archive</button>
@@ -95,7 +96,50 @@
         </div>
       </section>
 
-      <!-- TAB 2: MONTHLY SUMMARY (24th to 23rd) -->
+      <!-- TAB 2: DAILY HISTORY (CALENDAR DATE PICKER) -->
+      <section id="history-tab" class="tab-content">
+        <div class="card">
+          <h3>Daily OT History (Select Date)</h3>
+          <div class="filter-bar">
+            <div class="form-group inline">
+              <label for="history-date-picker">Select Date:</label>
+              <input type="date" id="history-date-picker" />
+            </div>
+            <button id="load-history-btn" class="btn btn-primary">Load Day</button>
+            <button id="export-history-btn" class="btn btn-secondary hidden">⬇️ Export Excel</button>
+            <button id="print-history-btn" class="btn btn-secondary hidden">🖨️ Print</button>
+            <button id="delete-history-btn" class="btn btn-danger hidden">🗑️ Delete Day</button>
+          </div>
+          <p id="history-status" class="status-text"></p>
+        </div>
+
+        <div class="card hidden" id="history-results-card">
+          <div class="card-header-flex">
+            <h3 id="history-date-title">Daily OT Results</h3>
+            <span id="history-summary-badge" class="badge"></span>
+          </div>
+          <div class="table-responsive">
+            <table id="history-table">
+              <thead>
+                <tr>
+                  <th>Emp No</th>
+                  <th>Name</th>
+                  <th>In Time</th>
+                  <th>Out Time</th>
+                  <th>Shift</th>
+                  <th>Early OT (h)</th>
+                  <th>Normal OT (h)</th>
+                  <th>Total OT (h)</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="history-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: MONTHLY SUMMARY (24th to 23rd) -->
       <section id="monthly-tab" class="tab-content">
         <div class="card">
           <h3>Monthly OT Summary (Cycle: 24th to 23rd)</h3>
@@ -131,7 +175,7 @@
         </div>
       </section>
 
-      <!-- TAB 3: EMPLOYEE PROFILES -->
+      <!-- TAB 4: EMPLOYEE PROFILES -->
       <section id="profiles-tab" class="tab-content">
         <div class="card">
           <h3>Employee Profiles</h3>
@@ -202,7 +246,7 @@
         </div>
       </section>
 
-      <!-- TAB 4: 5-YEAR GOOGLE DRIVE ARCHIVE -->
+      <!-- TAB 5: 5-YEAR GOOGLE DRIVE ARCHIVE -->
       <section id="archive-tab" class="tab-content">
         <div class="card">
           <h3>Google Drive 5-Year JSON Archive & Cleanup</h3>

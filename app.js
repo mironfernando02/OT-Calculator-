@@ -176,6 +176,8 @@ function calculateFullDurationOT(inMins, outMins) {
 let employeesMap = new Map(); // empNo -> { empNo, knownName, fullName, division }
 let currentDailyDate = "";
 let currentDailyRecords = [];
+let currentHistoryDate = "";
+let currentHistoryRecords = [];
 let pendingNewEmpQueue = [];
 let newEmpIndex = 0;
 let pendingParsedRows = [];
@@ -385,6 +387,7 @@ async function handleEmpModalSave() {
       }
     } else {
       document.getElementById("emp-modal").classList.add("hidden");
+      renderDailyHistory();
       renderMonthlySummary();
       renderEmployeeCards();
       if (empModalMode === "edit" && activeProfileEmp && activeProfileEmp.empNo === empNo) {
@@ -414,6 +417,8 @@ onAuthStateChanged(auth, async (user) => {
     initDefaultDates();
     await loadEmployeesFromFirebase();
     await loadRecordsFromFirebase();
+    initDefaultHistoryDate();
+    renderDailyHistory();
     renderMonthlySummary();
     renderEmployeeCards();
   } else {
@@ -460,6 +465,17 @@ function initDefaultDates() {
   document.getElementById("cycle-end").value = fmt(end);
   document.getElementById("profile-start").value = fmt(start);
   document.getElementById("profile-end").value = fmt(end);
+  document.getElementById("history-date-picker").value = fmt(today);
+}
+
+// Set Daily History date picker to most recently saved date if available
+function initDefaultHistoryDate() {
+  if (cachedAllRecords.length > 0) {
+    const latestDate = cachedAllRecords.reduce((max, r) => (r.date > max ? r.date : max), "");
+    if (latestDate) {
+      document.getElementById("history-date-picker").value = latestDate;
+    }
+  }
 }
 
 // =========================================================================
@@ -546,7 +562,6 @@ function parseAttendanceRows(rows) {
       in1, out1, in2, out2
     });
 
-    // Check if employee profile exists by EMP.NO
     if (!employeesMap.has(empNo) && !seenNewEmp.has(empNo)) {
       seenNewEmp.add(empNo);
       pendingNewEmpQueue.push({ empNo, excelFullName, excelKnownName, division });
@@ -558,7 +573,6 @@ function parseAttendanceRows(rows) {
     return;
   }
 
-  // Step 1: If any new employees are found, pop up to create their profiles first
   if (pendingNewEmpQueue.length > 0) {
     newEmpIndex = 0;
     showNewEmployeeImportModal();
@@ -567,7 +581,6 @@ function parseAttendanceRows(rows) {
   }
 }
 
-// Step 2: Match every row with Employee Profile by EMP.NO & run Shift checks
 function continueProcessingParsedRows() {
   currentDailyRecords = [];
   pendingModalQueue = [];
@@ -791,7 +804,7 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
 });
 
 function finalizeDailyPreview() {
-  // Sort daily records ascending by Emp No
+  // Always sort ascending by Emp No
   currentDailyRecords.sort((a, b) => compareEmpNo(a.empNo, b.empNo));
 
   const tbody = document.getElementById("daily-table-body");
@@ -826,7 +839,110 @@ function finalizeDailyPreview() {
 }
 
 // =========================================================================
-// 7. FIREBASE FIRESTORE (120 DAYS) & GOOGLE DRIVE JSON SYNC (5 YEARS)
+// 7. DAILY HISTORY TAB (View by Date, Export, Print, Delete)
+// =========================================================================
+function renderDailyHistory() {
+  const selectedDate = document.getElementById("history-date-picker").value;
+  const statusEl = document.getElementById("history-status");
+  const card = document.getElementById("history-results-card");
+  const exportBtn = document.getElementById("export-history-btn");
+  const printBtn = document.getElementById("print-history-btn");
+  const deleteBtn = document.getElementById("delete-history-btn");
+
+  if (!selectedDate) {
+    statusEl.textContent = "Please select a date from the calendar.";
+    card.classList.add("hidden");
+    exportBtn.classList.add("hidden");
+    printBtn.classList.add("hidden");
+    deleteBtn.classList.add("hidden");
+    return;
+  }
+
+  // Pull records for selectedDate, update names from latest profiles, sort by Emp No ascending
+  const dayRecords = cachedAllRecords
+    .filter(r => r.date === selectedDate)
+    .map(r => {
+      const key = String(r.empNo || "").trim().toUpperCase();
+      const profile = employeesMap.get(key);
+      return {
+        ...r,
+        empNo: key,
+        knownName: profile ? profile.knownName : r.knownName,
+        fullName: profile ? profile.fullName : r.fullName
+      };
+    })
+    .sort((a, b) => compareEmpNo(a.empNo, b.empNo));
+
+  currentHistoryDate = selectedDate;
+  currentHistoryRecords = dayRecords;
+
+  if (!dayRecords.length) {
+    statusEl.textContent = `No saved OT records found for ${selectedDate}. (If older than 120 days, load 5-Year Drive Archive first.)`;
+    card.classList.add("hidden");
+    exportBtn.classList.add("hidden");
+    printBtn.classList.add("hidden");
+    deleteBtn.classList.add("hidden");
+    return;
+  }
+
+  const tbody = document.getElementById("history-table-body");
+  tbody.innerHTML = "";
+  let sumOT = 0;
+
+  dayRecords.forEach(r => {
+    sumOT += Number(r.totalOT || 0);
+    tbody.innerHTML += `
+      <tr>
+        <td><strong>${r.empNo}</strong></td>
+        <td>${r.knownName}</td>
+        <td>${r.inDisplay}</td>
+        <td>${r.outDisplay}</td>
+        <td>${r.shift}</td>
+        <td>${Number(r.earlyOT || 0).toFixed(1)}</td>
+        <td>${Number(r.normalOT || 0).toFixed(1)}</td>
+        <td><strong>${Number(r.totalOT || 0).toFixed(1)}</strong></td>
+        <td>${r.notes || ""}</td>
+      </tr>
+    `;
+  });
+
+  document.getElementById("history-date-title").textContent = `Daily OT Results — ${selectedDate}`;
+  document.getElementById("history-summary-badge").textContent =
+    `${dayRecords.length} Staff | Total OT: ${sumOT.toFixed(1)} hrs`;
+  statusEl.textContent = "";
+  card.classList.remove("hidden");
+  exportBtn.classList.remove("hidden");
+  printBtn.classList.remove("hidden");
+  deleteBtn.classList.remove("hidden");
+}
+
+document.getElementById("load-history-btn").addEventListener("click", renderDailyHistory);
+document.getElementById("history-date-picker").addEventListener("change", renderDailyHistory);
+document.getElementById("print-history-btn").addEventListener("click", () => window.print());
+
+document.getElementById("delete-history-btn").addEventListener("click", async () => {
+  if (!currentHistoryDate) return;
+  const confirmed = confirm(
+    `${currentHistoryDate} දිනට අදාළ සියලුම OT දත්ත Firebase Database එකෙන් Delete කරන්නද?`
+  );
+  if (!confirmed) return;
+
+  const statusEl = document.getElementById("history-status");
+  statusEl.textContent = `Deleting ${currentHistoryDate}...`;
+  try {
+    await deleteDoc(doc(db, "daily_ot", currentHistoryDate));
+    cachedAllRecords = cachedAllRecords.filter(r => r.date !== currentHistoryDate);
+    renderDailyHistory();
+    renderMonthlySummary();
+    renderEmployeeCards();
+    statusEl.textContent = `🗑️ Deleted ${currentHistoryDate} from Firebase successfully.`;
+  } catch (err) {
+    statusEl.textContent = "Delete failed: " + err.message;
+  }
+});
+
+// =========================================================================
+// 8. FIREBASE FIRESTORE (120 DAYS) & GOOGLE DRIVE JSON SYNC (5 YEARS)
 // =========================================================================
 document.getElementById("save-daily-btn").addEventListener("click", async () => {
   const statusEl = document.getElementById("upload-status");
@@ -861,6 +977,8 @@ document.getElementById("save-daily-btn").addEventListener("click", async () => 
     await syncToGoogleDrive([{ date: currentDailyDate, records: cleanRecords }]);
 
     await loadRecordsFromFirebase();
+    document.getElementById("history-date-picker").value = currentDailyDate;
+    renderDailyHistory();
     renderMonthlySummary();
     renderEmployeeCards();
     statusEl.textContent = `✅ Saved ${currentDailyDate} to Firebase & Synced to Google Drive!`;
@@ -921,6 +1039,9 @@ async function backupAndPrune120Days() {
     }
 
     await loadRecordsFromFirebase();
+    renderDailyHistory();
+    renderMonthlySummary();
+    renderEmployeeCards();
     statusEl.textContent = `✅ Synced ${allDays.length} days to Google Drive. Pruned ${toDelete.length} days older than 120 days from Firebase.`;
   } catch (err) {
     statusEl.textContent = "Error during backup/prune: " + err.message;
@@ -948,6 +1069,7 @@ document.getElementById("btn-load-drive-archive").addEventListener("click", asyn
     cachedAllRecords.forEach(r => map.set(`${r.date}_${r.empNo}`, r));
 
     cachedAllRecords = Array.from(map.values());
+    renderDailyHistory();
     renderMonthlySummary();
     renderEmployeeCards();
     statusEl.textContent = `✅ Loaded ${cachedAllRecords.length} total records (including 5-year Drive archive).`;
@@ -957,13 +1079,12 @@ document.getElementById("btn-load-drive-archive").addEventListener("click", asyn
 });
 
 // =========================================================================
-// 8. MONTHLY SUMMARY (24th to 23rd) & EMPLOYEE PROFILES (Matched by EMP.NO)
+// 9. MONTHLY SUMMARY (24th to 23rd) & EMPLOYEE PROFILES (Matched by EMP.NO)
 // =========================================================================
 function getFilteredRecords(startISO, endISO) {
   return cachedAllRecords.filter(r => r.date >= startISO && r.date <= endISO);
 }
 
-// Group OT records by EMP.NO and always pull latest Known Name / Full Name from profile
 function groupByEmployee(records, includeAllRegistered = false) {
   const map = new Map();
 
@@ -1007,6 +1128,7 @@ function groupByEmployee(records, includeAllRegistered = false) {
     emp.logs.push(r);
   });
 
+  // Always sorted ascending by Emp No
   return Array.from(map.values()).sort((a, b) => compareEmpNo(a.empNo, b.empNo));
 }
 
@@ -1055,7 +1177,6 @@ function renderEmployeeCards() {
   const end = document.getElementById("profile-end").value;
   const search = document.getElementById("profile-search").value.trim().toLowerCase();
 
-  // Show all registered employee profiles (sorted ascending by Emp No)
   const grouped = groupByEmployee(getFilteredRecords(start, end), true).filter(emp =>
     emp.empNo.toLowerCase().includes(search) ||
     emp.knownName.toLowerCase().includes(search) ||
@@ -1131,7 +1252,7 @@ document.getElementById("pd-close-btn").addEventListener("click", () => {
 document.getElementById("pd-print-btn").addEventListener("click", () => window.print());
 
 // =========================================================================
-// 9. EXCEL EXPORTS (Daily, Monthly, Individual Profile) — Sorted by Emp No
+// 10. EXCEL EXPORTS (Daily, History, Monthly, Profile) — Sorted by Emp No
 // =========================================================================
 function exportToExcel(rows, filename) {
   const ws = XLSX.utils.json_to_sheet(rows);
@@ -1156,6 +1277,25 @@ document.getElementById("export-daily-btn").addEventListener("click", () => {
     Notes: r.notes
   }));
   exportToExcel(data, `Daily_OT_${currentDailyDate}.xlsx`);
+});
+
+document.getElementById("export-history-btn").addEventListener("click", () => {
+  if (!currentHistoryDate || !currentHistoryRecords.length) return;
+  const sortedHistory = [...currentHistoryRecords].sort((a, b) => compareEmpNo(a.empNo, b.empNo));
+  const data = sortedHistory.map(r => ({
+    Date: r.date,
+    "Emp No": r.empNo,
+    "Known Name": r.knownName,
+    "Full Name": r.fullName,
+    In: r.inDisplay,
+    Out: r.outDisplay,
+    Shift: r.shift,
+    "Early OT (h)": r.earlyOT,
+    "Normal OT (h)": r.normalOT,
+    "Total OT (h)": r.totalOT,
+    Notes: r.notes
+  }));
+  exportToExcel(data, `Daily_OT_${currentHistoryDate}.xlsx`);
 });
 
 document.getElementById("export-monthly-btn").addEventListener("click", () => {

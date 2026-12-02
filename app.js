@@ -13,7 +13,6 @@ import {
   getDocs,
   deleteDoc,
   query,
-  where,
   orderBy
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -36,7 +35,47 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 // =========================================================================
-// 2. SHIFT & OT CALCULATION CONSTANTS & LOGIC
+// 2. INITIAL 34 REGISTERED EMPLOYEE PROFILES (Auto-Seeded to Firebase)
+// =========================================================================
+const DEFAULT_EMPLOYEES = [
+  { empNo: "M00421", knownName: "Chinthaka", fullName: "P.G.A.C. Perera" },
+  { empNo: "M00599", knownName: "Amila", fullName: "W.S.A.M. Fernando" },
+  { empNo: "M04139", knownName: "Krishan (WKK)", fullName: "W.K.K. Fernando" },
+  { empNo: "M04181", knownName: "Ranjan (K)", fullName: "K.D.K. Ranjan" },
+  { empNo: "M04272", knownName: "Senarathne", fullName: "R.W.N.B. Senarathna" },
+  { empNo: "M00160", knownName: "Indika", fullName: "J.A.I. Rohan" },
+  { empNo: "M00240", knownName: "Sujith", fullName: "M.H.S. Hemantha" },
+  { empNo: "M00420", knownName: "Gayan", fullName: "W.G.M. Fernando" },
+  { empNo: "M00545", knownName: "Nishantha", fullName: "K.P.N.L. Karunanayaka" },
+  { empNo: "M00551", knownName: "Aravinda", fullName: "M.P.T. Aravinda" },
+  { empNo: "M00554", knownName: "Sameera", fullName: "M.P.S. Rohan" },
+  { empNo: "M00638", knownName: "Geeth", fullName: "S.A.M.G.P. Appuhamy" },
+  { empNo: "M00642", knownName: "Asitha", fullName: "N.K.A.D. Nawarathna" },
+  { empNo: "M00645", knownName: "Duminda", fullName: "R.M.D.S. Weerarathne" },
+  { empNo: "M00709", knownName: "Thilak", fullName: "A.C. Priyathilak" },
+  { empNo: "M02202", knownName: "Nalaka", fullName: "W.A.N.A. Chandrarathna" },
+  { empNo: "M02733", knownName: "Chandana", fullName: "W.P.C.A. Kumara" },
+  { empNo: "M02820", knownName: "Roshan", fullName: "B.A.I.R. Gunawardana" },
+  { empNo: "M03230", knownName: "Sagara", fullName: "A.S.S.K. Fernando" },
+  { empNo: "M03891", knownName: "Ariyarathne", fullName: "B. Ariyarathna" },
+  { empNo: "M03905", knownName: "Premarathna", fullName: "J.K. Premarathna" },
+  { empNo: "M04040", knownName: "Nandana", fullName: "S.A. Nandasena" },
+  { empNo: "M04048", knownName: "Dharmakeerthi", fullName: "W.A. Dharmakeerthi" },
+  { empNo: "M04074", knownName: "Thissera", fullName: "W.S.N. Thissera" },
+  { empNo: "M04115", knownName: "Ranasingha", fullName: "K.G.P.K. Ranasinghe" },
+  { empNo: "M04155", knownName: "Manjula", fullName: "W.S.M.T.K. Hemarathna" },
+  { empNo: "M04207", knownName: "Rangana", fullName: "T.A.D. Rangana" },
+  { empNo: "M04211", knownName: "Harischandra", fullName: "A.A.A. Harischandra" },
+  { empNo: "M04284", knownName: "Ranjan", fullName: "P.H.P.M.R. Wijesena" },
+  { empNo: "M04287", knownName: "Christoper", fullName: "W.R.A. Fernando" },
+  { empNo: "M04457", knownName: "Dilun", fullName: "M.A.D. Sadamal" },
+  { empNo: "M04471", knownName: "Priyankara", fullName: "G.A.D.P. Perera" },
+  { empNo: "M04484", knownName: "Samansiri", fullName: "I.M. Samansiri" },
+  { empNo: "M04572", knownName: "Yasiru", fullName: "Y.S. Croos" }
+];
+
+// =========================================================================
+// 3. SHIFT & OT CALCULATION CONSTANTS & LOGIC
 // =========================================================================
 const SHIFTS = [
   { label: "07:00", mins: 7 * 60 },
@@ -62,7 +101,6 @@ const MIN_POST_OT_MINS = 50;         // 1 hr minus 10 mins
 function timeStrToMins(str) {
   if (str === null || str === undefined) return null;
   if (typeof str === "number") {
-    // Excel fractional day
     return Math.round(str * 24 * 60) % 1440;
   }
   const s = String(str).trim();
@@ -90,12 +128,10 @@ function formatDateISO(rawDate) {
     return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`;
   }
   const s = String(rawDate).trim();
-  // Match MM/DD/YYYY
   const m1 = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (m1) {
     return `${m1[3]}-${m1[1].padStart(2, "0")}-${m1[2].padStart(2, "0")}`;
   }
-  // Match YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   const d = new Date(s);
   if (!isNaN(d)) {
@@ -104,28 +140,23 @@ function formatDateISO(rawDate) {
   return s;
 }
 
-// Auto-detect shift or return null if Pop-up confirmation is needed
 function detectShiftAuto(inMins) {
   if (inMins === null) return { auto: false, suggested: "07:00" };
 
-  // Early arrivals for 07:00 shift (03:00 to 07:10)
   if (inMins >= 180 && inMins <= SHIFT_0700 + GRACE_MINS) {
     return { auto: true, shift: "07:00" };
   }
 
-  // Exact shift start to +10 min grace period
   for (const sh of SHIFTS) {
     if (inMins >= sh.mins && inMins <= sh.mins + GRACE_MINS) {
       return { auto: true, shift: sh.label };
     }
   }
 
-  // Beyond 10-min grace -> Needs pop-up! Default to next upcoming shift
   const nextShift = SHIFTS.find(sh => sh.mins > inMins) || SHIFTS[SHIFTS.length - 1];
   return { auto: false, suggested: nextShift.label };
 }
 
-// Calculate Early OT & Post-Shift OT for a single punch
 function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
   if (inMins === null || outMins === null) {
     return { earlyOT: 0, normalOT: 0, totalOT: 0 };
@@ -134,16 +165,13 @@ function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
   const shiftObj = SHIFTS.find(s => s.label === shiftLabel);
   const shiftStart = shiftObj ? shiftObj.mins : SHIFT_0700;
 
-  // 1. Early OT: ONLY for 07:00 shift if arrived at or before 05:30
   let earlyOT = 0;
   if (shiftStart === SHIFT_0700 && inMins <= EARLY_OT_CUTOFF) {
-    const earlyMins = SHIFT_0700 - inMins; // from arrival to 07:00
+    const earlyMins = SHIFT_0700 - inMins;
     earlyOT = Math.floor((earlyMins + 10) / 30) * 0.5;
   }
 
-  // 2. Post-Shift OT: after 10 hrs from shift start
   let adjOut = outMins;
-  // Handle overnight shift (e.g. 18:00 -> 09:27 next day)
   if (adjOut < inMins || adjOut < shiftStart) {
     adjOut += 1440;
   }
@@ -163,29 +191,266 @@ function calculateSinglePunchOT(inMins, outMins, shiftLabel) {
   };
 }
 
-// Calculate 100% of punch duration as Full OT (no 10-hour shift deduction)
 function calculateFullDurationOT(inMins, outMins) {
   if (inMins === null || outMins === null) return 0;
   let adjOut = outMins;
   if (adjOut < inMins) {
-    adjOut += 1440; // Overnight crossing midnight
+    adjOut += 1440;
   }
   const durationMins = adjOut - inMins;
-  if (durationMins < 20) return 0; // Less than 20 mins -> 0
+  if (durationMins < 20) return 0;
   return Math.floor((durationMins + 10) / 30) * 0.5;
 }
 
 // =========================================================================
-// 3. STATE MANAGEMENT
+// 4. STATE MANAGEMENT & EMPLOYEE DIRECTORY
 // =========================================================================
+let employeesMap = new Map(); // empNo -> { empNo, knownName, fullName, division }
 let currentDailyDate = "";
 let currentDailyRecords = [];
+let pendingNewEmpQueue = [];
+let newEmpIndex = 0;
+let pendingParsedRows = [];
 let pendingModalQueue = [];
 let modalIndex = 0;
-let cachedAllRecords = []; // Combined Firebase + optional Drive Archive records
+let cachedAllRecords = [];
+let empModalMode = "import"; // "import" | "manual" | "edit"
+
+// Inject "+ Add Employee" button and Employee Profile Modal dynamically
+function injectEmployeeUI() {
+  if (!document.getElementById("add-emp-btn")) {
+    const profilesFilterBar = document.querySelector("#profiles-tab .filter-bar");
+    if (profilesFilterBar) {
+      const addBtn = document.createElement("button");
+      addBtn.id = "add-emp-btn";
+      addBtn.className = "btn btn-success";
+      addBtn.textContent = "+ Add Employee";
+      addBtn.addEventListener("click", () => openEmpModalManual());
+      profilesFilterBar.appendChild(addBtn);
+    }
+  }
+
+  if (!document.getElementById("pd-edit-btn")) {
+    const pdExportBtn = document.getElementById("pd-export-btn");
+    if (pdExportBtn && pdExportBtn.parentElement) {
+      const editBtn = document.createElement("button");
+      editBtn.id = "pd-edit-btn";
+      editBtn.className = "btn btn-primary";
+      editBtn.style.marginRight = "0.4rem";
+      editBtn.textContent = "✏️ Edit Profile";
+      editBtn.addEventListener("click", () => {
+        if (activeProfileEmp) openEmpModalEdit(activeProfileEmp.empNo);
+      });
+      pdExportBtn.parentElement.insertBefore(editBtn, pdExportBtn);
+    }
+  }
+
+  if (!document.getElementById("emp-modal")) {
+    const modalDiv = document.createElement("div");
+    modalDiv.id = "emp-modal";
+    modalDiv.className = "modal hidden";
+    modalDiv.innerHTML = `
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 id="emp-modal-title">👤 New Employee Profile</h3>
+          <span id="emp-modal-progress" class="badge"></span>
+        </div>
+        <div class="modal-body">
+          <div id="emp-modal-info" class="info-box hidden"></div>
+          <div class="form-group">
+            <label for="emp-input-no">Employee Number (EMP.NO)</label>
+            <input type="text" id="emp-input-no" placeholder="e.g. M04572" required />
+          </div>
+          <div class="form-group">
+            <label for="emp-input-known">Known Name (පාවිච්චි කරන කෙටි නම)</label>
+            <input type="text" id="emp-input-known" placeholder="e.g. Yasiru" required />
+          </div>
+          <div class="form-group">
+            <label for="emp-input-full">Name with Initials / Full Name</label>
+            <input type="text" id="emp-input-full" placeholder="e.g. Y.S. Croos" />
+          </div>
+          <p id="emp-modal-error" class="error-text"></p>
+        </div>
+        <div class="modal-footer" style="gap:0.5rem;">
+          <button id="emp-modal-cancel-btn" class="btn btn-secondary hidden">Cancel</button>
+          <button id="emp-modal-save-btn" class="btn btn-success">Save Profile</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modalDiv);
+
+    document.getElementById("emp-modal-cancel-btn").addEventListener("click", () => {
+      document.getElementById("emp-modal").classList.add("hidden");
+    });
+    document.getElementById("emp-modal-save-btn").addEventListener("click", handleEmpModalSave);
+  }
+}
+
+async function loadAndSeedEmployees() {
+  const snap = await getDocs(collection(db, "employees"));
+  employeesMap.clear();
+  snap.forEach(d => {
+    const data = d.data();
+    const key = String(data.empNo || d.id).trim().toUpperCase();
+    employeesMap.set(key, {
+      empNo: key,
+      knownName: data.knownName || key,
+      fullName: data.fullName || "",
+      division: data.division || "GENERAL SERVICE"
+    });
+  });
+
+  // Auto-seed any of the 34 default employees not yet in Firestore
+  const seedPromises = [];
+  for (const emp of DEFAULT_EMPLOYEES) {
+    const key = emp.empNo.toUpperCase();
+    if (!employeesMap.has(key)) {
+      const profile = {
+        empNo: key,
+        knownName: emp.knownName,
+        fullName: emp.fullName,
+        division: "GENERAL SERVICE",
+        createdAt: new Date().toISOString()
+      };
+      employeesMap.set(key, profile);
+      seedPromises.push(setDoc(doc(db, "employees", key), profile));
+    }
+  }
+  if (seedPromises.length > 0) {
+    await Promise.all(seedPromises);
+  }
+}
+
+async function saveEmployeeProfileToFirebase(empNo, knownName, fullName, division = "GENERAL SERVICE") {
+  const key = empNo.trim().toUpperCase();
+  const profile = {
+    empNo: key,
+    knownName: knownName.trim(),
+    fullName: fullName.trim(),
+    division,
+    updatedAt: new Date().toISOString()
+  };
+  await setDoc(doc(db, "employees", key), profile, { merge: true });
+  employeesMap.set(key, profile);
+  return profile;
+}
+
+function openEmpModalManual() {
+  empModalMode = "manual";
+  document.getElementById("emp-modal-title").textContent = "➕ Add New Employee Profile";
+  document.getElementById("emp-modal-progress").textContent = "New";
+  document.getElementById("emp-modal-info").classList.add("hidden");
+  document.getElementById("emp-modal-cancel-btn").classList.remove("hidden");
+  document.getElementById("emp-modal-save-btn").textContent = "Create Profile";
+  document.getElementById("emp-modal-error").textContent = "";
+
+  const noInput = document.getElementById("emp-input-no");
+  noInput.value = "";
+  noInput.disabled = false;
+  document.getElementById("emp-input-known").value = "";
+  document.getElementById("emp-input-full").value = "";
+
+  document.getElementById("emp-modal").classList.remove("hidden");
+  noInput.focus();
+}
+
+function openEmpModalEdit(empNo) {
+  const emp = employeesMap.get(empNo.toUpperCase());
+  if (!emp) return;
+  empModalMode = "edit";
+  document.getElementById("emp-modal-title").textContent = `✏️ Edit Profile — ${emp.empNo}`;
+  document.getElementById("emp-modal-progress").textContent = "Edit";
+  document.getElementById("emp-modal-info").classList.add("hidden");
+  document.getElementById("emp-modal-cancel-btn").classList.remove("hidden");
+  document.getElementById("emp-modal-save-btn").textContent = "Update Profile";
+  document.getElementById("emp-modal-error").textContent = "";
+
+  const noInput = document.getElementById("emp-input-no");
+  noInput.value = emp.empNo;
+  noInput.disabled = true;
+  document.getElementById("emp-input-known").value = emp.knownName;
+  document.getElementById("emp-input-full").value = emp.fullName;
+
+  document.getElementById("emp-modal").classList.remove("hidden");
+  document.getElementById("emp-input-known").focus();
+}
+
+function showNewEmployeeImportModal() {
+  empModalMode = "import";
+  const item = pendingNewEmpQueue[newEmpIndex];
+  document.getElementById("emp-modal-title").textContent = "🆕 අලුත් සේවකයෙක් හමුවිය (New Employee)";
+  document.getElementById("emp-modal-progress").textContent = `${newEmpIndex + 1} of ${pendingNewEmpQueue.length}`;
+  document.getElementById("emp-modal-cancel-btn").classList.add("hidden");
+  document.getElementById("emp-modal-save-btn").textContent = "Save Profile & Next";
+  document.getElementById("emp-modal-error").textContent = "";
+
+  const infoBox = document.getElementById("emp-modal-info");
+  infoBox.innerHTML = `
+    <strong>Excel Report එකේ නම:</strong><br/>
+    Number: <strong>${item.empNo}</strong><br/>
+    Full Name: <small>${item.excelFullName}</small><br/>
+    <span style="color:#1d4ed8;">මෙම සේවකයාගේ Profile එකට දාන්න ඕනේ <strong>Known Name</strong> එක ඇතුළත් කරන්න:</span>
+  `;
+  infoBox.classList.remove("hidden");
+
+  const noInput = document.getElementById("emp-input-no");
+  noInput.value = item.empNo;
+  noInput.disabled = true;
+  document.getElementById("emp-input-known").value = item.excelKnownName || "";
+  document.getElementById("emp-input-full").value = item.excelFullName || "";
+
+  document.getElementById("emp-modal").classList.remove("hidden");
+  document.getElementById("emp-input-known").focus();
+}
+
+async function handleEmpModalSave() {
+  const errEl = document.getElementById("emp-modal-error");
+  errEl.textContent = "";
+
+  const empNo = document.getElementById("emp-input-no").value.trim().toUpperCase();
+  const knownName = document.getElementById("emp-input-known").value.trim();
+  const fullName = document.getElementById("emp-input-full").value.trim();
+
+  if (!empNo || !knownName) {
+    errEl.textContent = "Employee Number සහ Known Name අනිවාර්යයෙන්ම ඇතුළත් කරන්න.";
+    return;
+  }
+
+  try {
+    const saveBtn = document.getElementById("emp-modal-save-btn");
+    saveBtn.disabled = true;
+
+    const div = empModalMode === "import"
+      ? (pendingNewEmpQueue[newEmpIndex].division || "GENERAL SERVICE")
+      : (employeesMap.get(empNo)?.division || "GENERAL SERVICE");
+
+    await saveEmployeeProfileToFirebase(empNo, knownName, fullName, div);
+    saveBtn.disabled = false;
+
+    if (empModalMode === "import") {
+      newEmpIndex++;
+      if (newEmpIndex < pendingNewEmpQueue.length) {
+        showNewEmployeeImportModal();
+      } else {
+        document.getElementById("emp-modal").classList.add("hidden");
+        continueProcessingParsedRows();
+      }
+    } else {
+      document.getElementById("emp-modal").classList.add("hidden");
+      renderMonthlySummary();
+      renderEmployeeCards();
+      if (empModalMode === "edit" && activeProfileEmp && activeProfileEmp.empNo === empNo) {
+        openEmployeeProfile(empNo);
+      }
+    }
+  } catch (err) {
+    document.getElementById("emp-modal-save-btn").disabled = false;
+    errEl.textContent = "Error saving profile: " + err.message;
+  }
+}
 
 // =========================================================================
-// 4. AUTHENTICATION & NAVIGATION
+// 5. AUTHENTICATION & NAVIGATION
 // =========================================================================
 const loginScreen = document.getElementById("login-screen");
 const appContainer = document.getElementById("app-container");
@@ -197,7 +462,9 @@ onAuthStateChanged(auth, async (user) => {
     loginScreen.classList.add("hidden");
     appContainer.classList.remove("hidden");
     document.getElementById("user-email-display").textContent = user.email;
+    injectEmployeeUI();
     initDefaultDates();
+    await loadAndSeedEmployees();
     await loadRecordsFromFirebase();
     renderMonthlySummary();
     renderEmployeeCards();
@@ -221,7 +488,6 @@ loginForm.addEventListener("submit", async (e) => {
 
 document.getElementById("logout-btn").addEventListener("click", () => signOut(auth));
 
-// Tab switching
 document.querySelectorAll(".tab-btn").forEach(btn => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -231,7 +497,6 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
   });
 });
 
-// Default Monthly Cycle: 24th to 23rd
 function initDefaultDates() {
   const today = new Date();
   let start, end;
@@ -250,7 +515,7 @@ function initDefaultDates() {
 }
 
 // =========================================================================
-// 5. FILE PARSING (Attendance Report.xlsx / .csv)
+// 6. FILE PARSING (Attendance Report.xlsx / .csv)
 // =========================================================================
 document.getElementById("process-file-btn").addEventListener("click", () => {
   const fileInput = document.getElementById("file-input");
@@ -278,7 +543,6 @@ document.getElementById("process-file-btn").addEventListener("click", () => {
 
 function parseAttendanceRows(rows) {
   const statusEl = document.getElementById("upload-status");
-  // Find header row containing "Number" and "In Time"
   let headerIdx = rows.findIndex(r =>
     r.some(c => String(c).trim().toLowerCase() === "number") &&
     r.some(c => String(c).trim().toLowerCase() === "in time")
@@ -302,67 +566,108 @@ function parseAttendanceRows(rows) {
   const idxOut2 = col("out time2");
   const idxDiv = col("division");
 
-  currentDailyRecords = [];
-  pendingModalQueue = [];
+  pendingParsedRows = [];
+  pendingNewEmpQueue = [];
   currentDailyDate = "";
+  const seenNewEmp = new Set();
 
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const r = rows[i];
-    const empNo = String(r[idxNum] || "").trim();
-    const fullName = String(r[idxFull] || "").trim();
+    const empNo = String(r[idxNum] || "").trim().toUpperCase();
+    const excelFullName = String(r[idxFull] || "").trim();
 
-    // Skip section titles, empty rows, or "Total Employee Present Count"
-    if (!empNo || !fullName || fullName.toLowerCase().includes("total employee")) continue;
+    if (!empNo || !excelFullName || excelFullName.toLowerCase().includes("total employee")) continue;
 
     const dateISO = formatDateISO(r[idxDate]);
     if (!currentDailyDate && dateISO) currentDailyDate = dateISO;
+
+    const excelKnownName = String(r[idxKnown] || "").trim();
+    const division = idxDiv !== -1 ? String(r[idxDiv] || "").trim() : "GENERAL SERVICE";
 
     const in1 = timeStrToMins(r[idxIn1]);
     const out1 = timeStrToMins(r[idxOut1]);
     const in2 = idxIn2 !== -1 ? timeStrToMins(r[idxIn2]) : null;
     const out2 = idxOut2 !== -1 ? timeStrToMins(r[idxOut2]) : null;
-    const hasSecondPunch = in2 !== null && out2 !== null;
 
-    const rec = {
+    pendingParsedRows.push({
       date: dateISO || currentDailyDate,
       empNo,
+      excelFullName,
+      excelKnownName,
+      division,
+      in1, out1, in2, out2
+    });
+
+    // Check if employee profile exists by EMP.NO
+    if (!employeesMap.has(empNo) && !seenNewEmp.has(empNo)) {
+      seenNewEmp.add(empNo);
+      pendingNewEmpQueue.push({ empNo, excelFullName, excelKnownName, division });
+    }
+  }
+
+  if (pendingParsedRows.length === 0) {
+    statusEl.textContent = "No valid employee records found in the file.";
+    return;
+  }
+
+  // Step 1: If any new employees are found, pop up to create their profiles first
+  if (pendingNewEmpQueue.length > 0) {
+    newEmpIndex = 0;
+    showNewEmployeeImportModal();
+  } else {
+    continueProcessingParsedRows();
+  }
+}
+
+// Step 2: Match every row with Employee Profile by EMP.NO & run Shift checks
+function continueProcessingParsedRows() {
+  currentDailyRecords = [];
+  pendingModalQueue = [];
+
+  for (const row of pendingParsedRows) {
+    const profile = employeesMap.get(row.empNo);
+    const knownName = profile ? profile.knownName : (row.excelKnownName || row.empNo);
+    const fullName = profile ? profile.fullName : row.excelFullName;
+    const hasSecondPunch = row.in2 !== null && row.out2 !== null;
+
+    const rec = {
+      date: row.date || currentDailyDate,
+      empNo: row.empNo,
       fullName,
-      knownName: String(r[idxKnown] || "").trim() || fullName.split(" ")[0],
-      division: idxDiv !== -1 ? String(r[idxDiv] || "").trim() : "",
-      in1, out1, in2, out2,
+      knownName,
+      division: profile?.division || row.division,
+      in1: row.in1,
+      out1: row.out1,
+      in2: row.in2,
+      out2: row.out2,
       hasSecondPunch,
       shift: "",
       earlyOT: 0,
       normalOT: 0,
       totalOT: 0,
-      inDisplay: minsToTimeStr(in1),
-      outDisplay: minsToTimeStr(out1),
+      inDisplay: minsToTimeStr(row.in1),
+      outDisplay: minsToTimeStr(row.out1),
       notes: ""
     };
 
-    const autoCheck = detectShiftAuto(in1);
+    const autoCheck = detectShiftAuto(row.in1);
 
     if (hasSecondPunch || !autoCheck.auto) {
       rec.suggestedShift1 = autoCheck.auto ? autoCheck.shift : autoCheck.suggested;
       if (hasSecondPunch) {
-        const auto2 = detectShiftAuto(in2);
+        const auto2 = detectShiftAuto(row.in2);
         rec.suggestedShift2 = auto2.auto ? auto2.shift : auto2.suggested;
       }
       pendingModalQueue.push(rec);
     } else {
       rec.shift = autoCheck.shift;
-      const ot = calculateSinglePunchOT(in1, out1, rec.shift);
+      const ot = calculateSinglePunchOT(row.in1, row.out1, rec.shift);
       rec.earlyOT = ot.earlyOT;
       rec.normalOT = ot.normalOT;
       rec.totalOT = ot.totalOT;
     }
 
     currentDailyRecords.push(rec);
-  }
-
-  if (currentDailyRecords.length === 0) {
-    statusEl.textContent = "No valid employee records found in the file.";
-    return;
   }
 
   if (pendingModalQueue.length > 0) {
@@ -374,7 +679,7 @@ function parseAttendanceRows(rows) {
 }
 
 // =========================================================================
-// 6. POP-UP MODAL (Shift Selection & Double-Punch Logic)
+// 7. POP-UP MODAL (Shift Selection & Double-Punch Logic)
 // =========================================================================
 const shiftModal = document.getElementById("shift-modal");
 const modalBody = document.getElementById("modal-body-content");
@@ -497,7 +802,6 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
     rec.outDisplay = `${minsToTimeStr(rec.out1)} / ${minsToTimeStr(rec.out2)}`;
 
     if (mode === "main1_ot2") {
-      // Punch 1 = Main Shift, Punch 2 = 100% Full OT
       const otMain = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
       const otExtraFull = calculateFullDurationOT(rec.in2, rec.out2);
       rec.shift = `${shift1} (+Full OT)`;
@@ -506,7 +810,6 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
       rec.totalOT = Number((rec.earlyOT + rec.normalOT).toFixed(2));
       rec.notes = `Main: P1 (${shift1}) | Full OT P2: ${otExtraFull}h`;
     } else if (mode === "main2_ot1") {
-      // Punch 2 = Main Shift, Punch 1 = 100% Full OT
       const otMain = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
       const otExtraFull = calculateFullDurationOT(rec.in1, rec.out1);
       rec.shift = `${shift2} (+Full OT)`;
@@ -515,7 +818,6 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
       rec.totalOT = Number((rec.earlyOT + rec.normalOT).toFixed(2));
       rec.notes = `Main: P2 (${shift2}) | Full OT P1: ${otExtraFull}h`;
     } else {
-      // Separate 2 Shifts
       const ot1 = calculateSinglePunchOT(rec.in1, rec.out1, shift1);
       const ot2 = calculateSinglePunchOT(rec.in2, rec.out2, shift2);
       rec.shift = `${shift1} + ${shift2}`;
@@ -573,7 +875,7 @@ function finalizeDailyPreview() {
 }
 
 // =========================================================================
-// 7. FIREBASE FIRESTORE (120 DAYS) & GOOGLE DRIVE JSON SYNC (5 YEARS)
+// 8. FIREBASE FIRESTORE (120 DAYS) & GOOGLE DRIVE JSON SYNC (5 YEARS)
 // =========================================================================
 document.getElementById("save-daily-btn").addEventListener("click", async () => {
   const statusEl = document.getElementById("upload-status");
@@ -596,7 +898,6 @@ document.getElementById("save-daily-btn").addEventListener("click", async () => 
       notes: r.notes
     }));
 
-    // Save document keyed by date (YYYY-MM-DD)
     await setDoc(doc(db, "daily_ot", currentDailyDate), {
       date: currentDailyDate,
       updatedAt: new Date().toISOString(),
@@ -640,7 +941,6 @@ async function syncToGoogleDrive(daysPayload) {
   });
 }
 
-// Backup all Firebase docs to Drive & prune docs older than 120 days
 async function backupAndPrune120Days() {
   const statusEl = document.getElementById("archive-status");
   statusEl.textContent = "Backing up all Firebase records to Google Drive...";
@@ -677,7 +977,6 @@ async function backupAndPrune120Days() {
 document.getElementById("btn-backup-and-prune").addEventListener("click", backupAndPrune120Days);
 document.getElementById("sync-drive-btn").addEventListener("click", backupAndPrune120Days);
 
-// Load 5-Year Archive from Google Drive into local view
 document.getElementById("btn-load-drive-archive").addEventListener("click", async () => {
   const statusEl = document.getElementById("archive-status");
   if (!GOOGLE_DRIVE_WEBAPP_URL || GOOGLE_DRIVE_WEBAPP_URL.includes("YOUR_GOOGLE")) {
@@ -690,7 +989,6 @@ document.getElementById("btn-load-drive-archive").addEventListener("click", asyn
     const data = await res.json();
     const map = new Map();
 
-    // Merge Drive archive + Firebase active records
     (data.days || []).forEach(day => {
       (day.records || []).forEach(r => map.set(`${r.date}_${r.empNo}`, r));
     });
@@ -699,28 +997,48 @@ document.getElementById("btn-load-drive-archive").addEventListener("click", asyn
     cachedAllRecords = Array.from(map.values());
     renderMonthlySummary();
     renderEmployeeCards();
-    statusEl.textContent = `✅ Loaded ${cachedAllRecords.length} total records (including 5-year Drive archive). You can now filter any date in Monthly Summary & Profiles!`;
+    statusEl.textContent = `✅ Loaded ${cachedAllRecords.length} total records (including 5-year Drive archive).`;
   } catch (err) {
     statusEl.textContent = "Failed to load archive: " + err.message;
   }
 });
 
 // =========================================================================
-// 8. MONTHLY SUMMARY (24th to 23rd) & EMPLOYEE PROFILES
+// 9. MONTHLY SUMMARY (24th to 23rd) & EMPLOYEE PROFILES (Matched by EMP.NO)
 // =========================================================================
 function getFilteredRecords(startISO, endISO) {
   return cachedAllRecords.filter(r => r.date >= startISO && r.date <= endISO);
 }
 
-function groupByEmployee(records) {
+// Group OT records by EMP.NO and always pull latest Known Name / Full Name from profile
+function groupByEmployee(records, includeAllRegistered = false) {
   const map = new Map();
+
+  if (includeAllRegistered) {
+    employeesMap.forEach((profile, empNo) => {
+      map.set(empNo, {
+        empNo,
+        knownName: profile.knownName,
+        fullName: profile.fullName,
+        division: profile.division || "GENERAL SERVICE",
+        days: 0,
+        earlyOT: 0,
+        normalOT: 0,
+        totalOT: 0,
+        logs: []
+      });
+    });
+  }
+
   records.forEach(r => {
-    if (!map.has(r.empNo)) {
-      map.set(r.empNo, {
-        empNo: r.empNo,
-        fullName: r.fullName,
-        knownName: r.knownName,
-        division: r.division,
+    const key = String(r.empNo || "").trim().toUpperCase();
+    const profile = employeesMap.get(key);
+    if (!map.has(key)) {
+      map.set(key, {
+        empNo: key,
+        knownName: profile ? profile.knownName : r.knownName,
+        fullName: profile ? profile.fullName : r.fullName,
+        division: profile?.division || r.division || "",
         days: 0,
         earlyOT: 0,
         normalOT: 0,
@@ -728,13 +1046,14 @@ function groupByEmployee(records) {
         logs: []
       });
     }
-    const emp = map.get(r.empNo);
+    const emp = map.get(key);
     emp.days += 1;
     emp.earlyOT = Number((emp.earlyOT + (r.earlyOT || 0)).toFixed(2));
     emp.normalOT = Number((emp.normalOT + (r.normalOT || 0)).toFixed(2));
     emp.totalOT = Number((emp.totalOT + (r.totalOT || 0)).toFixed(2));
     emp.logs.push(r);
   });
+
   return Array.from(map.values()).sort((a, b) => a.empNo.localeCompare(b.empNo));
 }
 
@@ -742,7 +1061,7 @@ function renderMonthlySummary() {
   const start = document.getElementById("cycle-start").value;
   const end = document.getElementById("cycle-end").value;
   const filtered = getFilteredRecords(start, end);
-  const grouped = groupByEmployee(filtered);
+  const grouped = groupByEmployee(filtered, false);
   const tbody = document.getElementById("monthly-table-body");
   tbody.innerHTML = "";
 
@@ -783,7 +1102,8 @@ function renderEmployeeCards() {
   const end = document.getElementById("profile-end").value;
   const search = document.getElementById("profile-search").value.trim().toLowerCase();
 
-  const grouped = groupByEmployee(getFilteredRecords(start, end)).filter(emp =>
+  // Always show all registered employee profiles (even if 0 OT in selected period)
+  const grouped = groupByEmployee(getFilteredRecords(start, end), true).filter(emp =>
     emp.empNo.toLowerCase().includes(search) ||
     emp.knownName.toLowerCase().includes(search) ||
     emp.fullName.toLowerCase().includes(search)
@@ -814,8 +1134,8 @@ let activeProfileEmp = null;
 function openEmployeeProfile(empNo) {
   const start = document.getElementById("profile-start").value;
   const end = document.getElementById("profile-end").value;
-  const grouped = groupByEmployee(getFilteredRecords(start, end));
-  const emp = grouped.find(e => e.empNo === empNo);
+  const grouped = groupByEmployee(getFilteredRecords(start, end), true);
+  const emp = grouped.find(e => e.empNo === empNo.toUpperCase());
   if (!emp) return;
 
   activeProfileEmp = emp;
@@ -828,20 +1148,25 @@ function openEmployeeProfile(empNo) {
 
   const tbody = document.getElementById("pd-log-body");
   tbody.innerHTML = "";
-  emp.logs.sort((a, b) => a.date.localeCompare(b.date)).forEach(r => {
-    tbody.innerHTML += `
-      <tr>
-        <td>${r.date}</td>
-        <td>${r.shift}</td>
-        <td>${r.inDisplay}</td>
-        <td>${r.outDisplay}</td>
-        <td>${r.earlyOT.toFixed(1)}</td>
-        <td>${r.normalOT.toFixed(1)}</td>
-        <td><strong>${r.totalOT.toFixed(1)}</strong></td>
-        <td>${r.notes || ""}</td>
-      </tr>
-    `;
-  });
+
+  if (!emp.logs.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#64748b;">No attendance logs in this period.</td></tr>`;
+  } else {
+    emp.logs.sort((a, b) => a.date.localeCompare(b.date)).forEach(r => {
+      tbody.innerHTML += `
+        <tr>
+          <td>${r.date}</td>
+          <td>${r.shift}</td>
+          <td>${r.inDisplay}</td>
+          <td>${r.outDisplay}</td>
+          <td>${r.earlyOT.toFixed(1)}</td>
+          <td>${r.normalOT.toFixed(1)}</td>
+          <td><strong>${r.totalOT.toFixed(1)}</strong></td>
+          <td>${r.notes || ""}</td>
+        </tr>
+      `;
+    });
+  }
 
   document.getElementById("profile-detail-card").classList.remove("hidden");
   document.getElementById("profile-detail-card").scrollIntoView({ behavior: "smooth" });
@@ -853,7 +1178,7 @@ document.getElementById("pd-close-btn").addEventListener("click", () => {
 document.getElementById("pd-print-btn").addEventListener("click", () => window.print());
 
 // =========================================================================
-// 9. EXCEL EXPORTS (Daily, Monthly, Individual Profile)
+// 10. EXCEL EXPORTS (Daily, Monthly, Individual Profile)
 // =========================================================================
 function exportToExcel(rows, filename) {
   const ws = XLSX.utils.json_to_sheet(rows);
@@ -874,7 +1199,7 @@ document.getElementById("export-daily-btn").addEventListener("click", () => {
 document.getElementById("export-monthly-btn").addEventListener("click", () => {
   const start = document.getElementById("cycle-start").value;
   const end = document.getElementById("cycle-end").value;
-  const grouped = groupByEmployee(getFilteredRecords(start, end));
+  const grouped = groupByEmployee(getFilteredRecords(start, end), false);
   const data = grouped.map(e => ({
     "Emp No": e.empNo, "Known Name": e.knownName, "Full Name": e.fullName,
     "Days Worked": e.days, "Early OT (h)": e.earlyOT, "Normal OT (h)": e.normalOT, "Total OT (h)": e.totalOT
@@ -888,5 +1213,5 @@ document.getElementById("pd-export-btn").addEventListener("click", () => {
     Date: r.date, Shift: r.shift, In: r.inDisplay, Out: r.outDisplay,
     "Early OT (h)": r.earlyOT, "Normal OT (h)": r.normalOT, "Total OT (h)": r.totalOT, Notes: r.notes
   }));
-  exportToExcel(data, `Profile_OT_${activeProfileEmp.empNo}.xlsx`);
+  exportToExcel(data, `Profile_OT_${activeProfileEmp.empNo}_${activeProfileEmp.knownName}.xlsx`);
 });

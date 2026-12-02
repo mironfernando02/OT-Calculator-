@@ -30,7 +30,7 @@ const firebaseConfig = {
 };
 
 // Deploy Code.gs as Web App and paste URL here:
-const GOOGLE_DRIVE_WEBAPP_URL = "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL";
+const GOOGLE_DRIVE_WEBAPP_URL = "https://script.google.com/macros/s/AKfycby09IQvtJvtmSdOAh0q4EeziUQRtABs2v2GWJ8cmK1_G-g330Z-Zat3-c6sCGDbf02hPw/exec";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);

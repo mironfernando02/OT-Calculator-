@@ -21,12 +21,12 @@ import {
 // 1. CONFIGURATION (Replace with your Firebase & Google Apps Script details)
 // =========================================================================
 const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyCOTvIgKb2VoY-_VfEcviV5f0n_ZWI52T8",
+  authDomain: "ot-calculator-d7ead.firebaseapp.com",
+  projectId: "ot-calculator-d7ead",
+  storageBucket: "ot-calculator-d7ead.firebasestorage.app",
+  messagingSenderId: "824386168625",
+  appId: "1:824386168625:web:fe68a2ccb76752f6ebf210"
 };
 
 // Deploy Code.gs as Web App and paste URL here:

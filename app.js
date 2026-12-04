@@ -180,7 +180,7 @@ function calculateFullDurationOT(inMins, outMins) {
 }
 
 // =========================================================================
-// 3. STATE MANAGEMENT & MODALS (Employee & Short Leave Shift Edit)
+// 3. STATE MANAGEMENT & MODALS (Employee & Shift/Notes Edit)
 // =========================================================================
 let employeesMap = new Map(); // empNo -> { empNo, knownName, fullName, division }
 let currentDailyDate = "";
@@ -194,7 +194,7 @@ let pendingModalQueue = [];
 let modalIndex = 0;
 let cachedAllRecords = [];
 let empModalMode = "import"; // "import" | "manual" | "edit"
-let editShiftContext = null; // { source: 'upload'|'history', index: number, record: obj }
+let editShiftContext = null; // { source: 'upload'|'history', index: number, rec: obj, isDouble: bool }
 
 function injectDynamicUI() {
   // 1. "+ Add Employee" button
@@ -267,7 +267,7 @@ function injectDynamicUI() {
     document.getElementById("emp-modal-save-btn").addEventListener("click", handleEmpModalSave);
   }
 
-  // 4. Morning Short Leave Shift Edit Modal
+  // 4. Edit Shift & Notes Modal (All 12 Shifts + Editable Notes)
   if (!document.getElementById("edit-shift-modal")) {
     const esDiv = document.createElement("div");
     esDiv.id = "edit-shift-modal";
@@ -275,20 +275,24 @@ function injectDynamicUI() {
     esDiv.innerHTML = `
       <div class="modal-content">
         <div class="modal-header">
-          <h3>✏️ Edit Shift (Morning Short Leave)</h3>
-          <span class="badge">Short Leave</span>
+          <h3>✏️ Edit Shift & Notes</h3>
+          <span class="badge">Edit Record</span>
         </div>
         <div class="modal-body">
           <div id="es-info-box" class="info-box"></div>
-          <p id="es-warning" class="error-text hidden" style="text-align:left;margin-bottom:0.75rem;"></p>
+          <p id="es-warning" class="muted-text hidden" style="margin-bottom:0.75rem;"></p>
           <div class="form-group" id="es-select-wrap">
-            <label for="es-shift-select">කලින් Shift එක තෝරන්න (ආපු වෙලාවට කලින් Shifts පමණයි):</label>
+            <label for="es-shift-select">Shift එක තෝරන්න (All Shifts):</label>
             <select id="es-shift-select"></select>
+          </div>
+          <div class="form-group">
+            <label for="es-note-input">Notes (සටහන - අවශ්‍ය පරිදි වෙනස් කළ හැක):</label>
+            <input type="text" id="es-note-input" placeholder="e.g. Morning Short Leave" />
           </div>
         </div>
         <div class="modal-footer" style="gap:0.5rem;">
           <button id="es-cancel-btn" class="btn btn-secondary">Cancel</button>
-          <button id="es-save-btn" class="btn btn-success">Update Shift & Recalculate OT</button>
+          <button id="es-save-btn" class="btn btn-success">Save Changes</button>
         </div>
       </div>
     `;
@@ -297,8 +301,30 @@ function injectDynamicUI() {
     document.getElementById("es-cancel-btn").addEventListener("click", () => {
       document.getElementById("edit-shift-modal").classList.add("hidden");
     });
+    document.getElementById("es-shift-select").addEventListener("change", autoUpdateEditNotePreview);
     document.getElementById("es-save-btn").addEventListener("click", handleEditShiftSave);
   }
+}
+
+// Auto-update note box when user changes the Shift dropdown inside Edit Modal
+function autoUpdateEditNotePreview() {
+  if (!editShiftContext || editShiftContext.isDouble) return;
+  const { rec } = editShiftContext;
+  const newShift = document.getElementById("es-shift-select").value;
+  const shiftObj = SHIFTS.find(s => s.label === newShift);
+  const inMins = rec.in1 !== undefined && rec.in1 !== null ? rec.in1 : timeStrToMins(rec.inDisplay);
+  const outMins = rec.out1 !== undefined && rec.out1 !== null ? rec.out1 : timeStrToMins(rec.outDisplay);
+
+  if (!shiftObj || inMins === null) return;
+
+  // If chosen shift is earlier than arrival time (beyond 10-min grace) -> Morning Short Leave
+  const isMorningSL = inMins > shiftObj.mins + GRACE_MINS;
+  const ot = calculateSinglePunchOT(inMins, outMins, newShift);
+
+  document.getElementById("es-note-input").value = joinNotes(
+    isMorningSL ? "Morning Short Leave" : "",
+    ot.isShortLeaveEvening ? "Short Leave Evening" : ""
+  );
 }
 
 function openEditShiftModal(source, index) {
@@ -306,13 +332,14 @@ function openEditShiftModal(source, index) {
   const rec = list[index];
   if (!rec) return;
 
-  editShiftContext = { source, index, rec };
+  const isDouble = String(rec.inDisplay || "").includes("/");
+  editShiftContext = { source, index, rec, isDouble };
 
   const infoBox = document.getElementById("es-info-box");
   const warningEl = document.getElementById("es-warning");
   const selectWrap = document.getElementById("es-select-wrap");
   const selectEl = document.getElementById("es-shift-select");
-  const saveBtn = document.getElementById("es-save-btn");
+  const noteInput = document.getElementById("es-note-input");
 
   infoBox.innerHTML = `
     <strong>${rec.empNo} — ${rec.knownName}</strong><br/>
@@ -320,31 +347,17 @@ function openEditShiftModal(source, index) {
     In Time: <strong>${rec.inDisplay}</strong> | Out Time: <strong>${rec.outDisplay}</strong>
   `;
 
-  // Disallow simple morning short leave edit if record is a combined double-punch
-  if (String(rec.inDisplay || "").includes("/")) {
-    warningEl.textContent = "Double Punch වාර්තාවක Shift එක මෙතැනින් වෙනස් කළ නොහැක.";
+  noteInput.value = rec.notes || "";
+
+  if (isDouble) {
+    warningEl.textContent = "Double Punch වාර්තාවක් නිසා Shift එක වෙනස් කළ නොහැක; නමුත් Notes පහළින් Edit කළ හැක.";
     warningEl.classList.remove("hidden");
     selectWrap.classList.add("hidden");
-    saveBtn.disabled = true;
-    document.getElementById("edit-shift-modal").classList.remove("hidden");
-    return;
-  }
-
-  const inMins = rec.in1 !== undefined && rec.in1 !== null ? rec.in1 : timeStrToMins(rec.inDisplay);
-
-  // Only shifts strictly EARLIER than arrival time (inMins)
-  const earlierShifts = inMins !== null ? SHIFTS.filter(s => s.mins < inMins) : [];
-
-  if (earlierShifts.length === 0) {
-    warningEl.textContent = `මෙම සේවකයා ආපු වෙලාවට (${rec.inDisplay}) කලින් Shift එකක් නොමැත.`;
-    warningEl.classList.remove("hidden");
-    selectWrap.classList.add("hidden");
-    saveBtn.disabled = true;
   } else {
     warningEl.classList.add("hidden");
     selectWrap.classList.remove("hidden");
-    saveBtn.disabled = false;
-    selectEl.innerHTML = earlierShifts
+    // Show ALL 12 shifts in the dropdown
+    selectEl.innerHTML = SHIFTS
       .map(s => `<option value="${s.label}" ${s.label === rec.shift ? "selected" : ""}>${s.label} hrs</option>`)
       .join("");
   }
@@ -354,27 +367,28 @@ function openEditShiftModal(source, index) {
 
 async function handleEditShiftSave() {
   if (!editShiftContext) return;
-  const { source, index, rec } = editShiftContext;
-  const newShift = document.getElementById("es-shift-select").value;
-  if (!newShift) return;
+  const { source, rec, isDouble } = editShiftContext;
+  const editedNote = document.getElementById("es-note-input").value.trim();
 
-  const inMins = rec.in1 !== undefined && rec.in1 !== null ? rec.in1 : timeStrToMins(rec.inDisplay);
-  const outMins = rec.out1 !== undefined && rec.out1 !== null ? rec.out1 : timeStrToMins(rec.outDisplay);
+  if (!isDouble) {
+    const newShift = document.getElementById("es-shift-select").value;
+    const inMins = rec.in1 !== undefined && rec.in1 !== null ? rec.in1 : timeStrToMins(rec.inDisplay);
+    const outMins = rec.out1 !== undefined && rec.out1 !== null ? rec.out1 : timeStrToMins(rec.outDisplay);
 
-  // Recalculate OT from the new earlier shift start
-  const ot = calculateSinglePunchOT(inMins, outMins, newShift);
-  rec.shift = newShift;
-  rec.earlyOT = 0; // Morning short leave cannot have early OT
-  rec.normalOT = ot.normalOT;
-  rec.totalOT = Number(ot.normalOT.toFixed(2));
-  rec.notes = joinNotes("Morning Short Leave", ot.isShortLeaveEvening ? "Short Leave Evening" : "");
+    const ot = calculateSinglePunchOT(inMins, outMins, newShift);
+    rec.shift = newShift;
+    rec.earlyOT = ot.earlyOT;
+    rec.normalOT = ot.normalOT;
+    rec.totalOT = ot.totalOT;
+  }
 
+  rec.notes = editedNote;
   document.getElementById("edit-shift-modal").classList.add("hidden");
 
   if (source === "upload") {
     finalizeDailyPreview();
     document.getElementById("upload-status").textContent =
-      `✏️ Updated ${rec.empNo} (${rec.knownName}) to ${newShift} (Morning Short Leave). Don't forget to click 'Save to Firebase & Sync'.`;
+      `✏️ Updated ${rec.empNo} (${rec.knownName}). Don't forget to click 'Save to Firebase & Sync'.`;
   } else {
     // Source === 'history': Save updated day directly to Firebase & sync to Drive
     const statusEl = document.getElementById("history-status");
@@ -408,7 +422,7 @@ async function handleEditShiftSave() {
       renderDailyHistory();
       renderMonthlySummary();
       renderEmployeeCards();
-      statusEl.textContent = `✅ Updated ${rec.empNo} (${rec.knownName}) to ${newShift} (Morning Short Leave) & synced!`;
+      statusEl.textContent = `✅ Updated ${rec.empNo} (${rec.knownName}) & synced to Firebase & Google Drive!`;
     } catch (err) {
       statusEl.textContent = "Update failed: " + err.message;
     }
@@ -961,7 +975,6 @@ document.getElementById("modal-confirm-btn").addEventListener("click", () => {
     rec.earlyOT = ot.earlyOT;
     rec.normalOT = ot.normalOT;
     rec.totalOT = ot.totalOT;
-    // "Manual Shift" note removed as requested; only show Short Leave Evening if applicable
     rec.notes = ot.isShortLeaveEvening ? "Short Leave Evening" : "";
   }
 
@@ -1015,7 +1028,7 @@ function finalizeDailyPreview() {
 }
 
 // =========================================================================
-// 7. DAILY HISTORY TAB (View by Date, Edit Shift, Export, Print, Delete)
+// 7. DAILY HISTORY TAB (View by Date, Edit Shift/Notes, Export, Print, Delete)
 // =========================================================================
 function renderDailyHistory() {
   const selectedDate = document.getElementById("history-date-picker").value;
